@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Region: String {
+public enum Region: String, Sendable {
     case de
     case us
     case uk
@@ -8,10 +8,10 @@ public enum Region: String {
     case ca
     case it
     case au
-    case india = "in" // reserved word
+    case IN = "in" // reserved word
     case jp
     case es
-    case b
+    case br
 }
 
 public protocol Profile {
@@ -38,7 +38,13 @@ public protocol Authorization {
 public protocol CustomerInfo {
     var name: String { get }
     var accountId: String { get }
-  }
+}
+
+public protocol ProfileKey {
+    var id: UInt32 { get }
+    var region: Region { get }
+    var accountId: String { get }
+}
 
 public protocol TokenBearer {
     var accessToken: String { get }
