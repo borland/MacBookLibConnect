@@ -6,6 +6,24 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Task 10 (AAXClean 3.1.0 / plan Q4): AAXClean's nuspec declares Microsoft.SourceLink.GitHub
+         as a regular dependency (upstream packaging bug — SourceLink packages are build-time-only
+         tooling meant to be DevelopmentDependency/PrivateAssets). Its build assets therefore flow
+         transitively into every project here and (a) run the SourceLink SCM-query/GenerateSourceLink
+         targets, which warn "Source control information is not available" for this repo's layout,
+         and (b) pull Microsoft.Build.Tasks.Git 10.0.301 into the graph, which carries the moderate
+         advisory CVE-2026-62900 (NU1902; patched upstream in 10.0.303, but AAXClean pins 10.0.301
+         and this solution must not grow package references beyond Microsoft.Data.Sqlite + AAXClean).
+         Microsoft.Build.Tasks.Git is an MSBuild-task assembly that only runs at BUILD time on the
+         build machine — it is never loaded by the core library, the Native-AOT dylib, or the app —
+         and this solution never publishes a NuGet package (artifacts: in-process dylib + Xcode
+         app), so SourceLink is disabled outright here; NuGetAuditMode=Direct keeps the security
+         audit on ALL DIRECT package references (Microsoft.Data.Sqlite, AAXClean, test infra) —
+         the only transitive packages no longer audited are the SourceLink stack and SQLitePCLRaw
+         (the Microsoft-signed native SQLite bundle shipped with Microsoft.Data.Sqlite). -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <NuGetAuditMode>Direct</NuGetAuditMode>
   </PropertyGroup>
 
 </Project>
