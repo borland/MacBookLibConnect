@@ -1,7 +1,17 @@
-// Ported from src/TreeDecomposition.core/CustomAttributes.cs — verbatim (plus "#nullable disable"; original BOM not carried over).
+// Ported from src/TreeDecomposition.core/CustomAttributes.cs — deviation (plan Task 7a,
+// 2026-12-12): the ToStringAttribute ctor's `Type type` parameter is annotated
+// [DynamicallyAccessedMembers(PublicParameterlessConstructor)] — its
+// Activator.CreateInstance(type) was IL2067 at Native-AOT publish, and the annotation is
+// satisfied by the typeof() attribute argument (verified warning-free at publish,
+// 2026-12-12; pattern proven by a scratch AOT probe). Behavior unchanged for preserved
+// converter types (the ctor still instantiates via Activator inside its existing
+// try/catch); nothing reads Converter at runtime anymore — the TreeDecomposition engine
+// that consumed it is stubbed (see TreeDecomposition.cs header, Task 7a).
+// Plus "#nullable disable"; original BOM not carried over.
 #nullable disable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace core.audiamus.aux.diagn {
 
@@ -29,7 +39,9 @@ namespace core.audiamus.aux.diagn {
     public readonly ToStringConverter Converter;
     public readonly string Format;
 
-    public ToStringAttribute (Type type, string format = null) {
+    public ToStringAttribute (
+        [DynamicallyAccessedMembers (DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] Type type,
+        string format = null) {
       if (typeof (ToStringConverter).IsAssignableFrom (type)) {
         lock (__converters) {
           bool succ = __converters.TryGetValue (type, out var converter);

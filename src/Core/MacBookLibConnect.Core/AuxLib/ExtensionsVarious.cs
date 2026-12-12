@@ -11,8 +11,16 @@
 //    via OperatingSystem.IsWindows() guards — IsUnc returns false, the others return the path
 //    unchanged — so call sites (AudibleApi.cs, DownloadDecryptJob.cs, AaxExporter.cs, BookLibrary.cs,
 //    Tasks 9-10) keep working identically on macOS (plan Sections 1.6/3). Bodies unchanged on Windows.
-// 3. Everything else verbatim, including JsonExtensions (Task 2 mirrored its options into
-//    AudibleJsonContext but did not pull this file forward).
+// 3. JsonExtensions (Task 7a, 2026-12-12 — see the class comment): the reflection-based
+//    Options property is removed and all three helpers dispatch through the
+//    JsonSerialization source-generated registry (Task 7a pattern). The original Options
+//    (JsonSerializerOptions with new JsonStringEnumConverter()) triggered IL3050/IL2026 at
+//    Native-AOT publish and cannot be made AOT-clean; it had zero callers in the ported
+//    repo. SerializeToJsonAny/SerializeToJson/DeserializeJson keep their names, signatures
+//    and catch-and-return-null/default contracts, but now require the runtime type to be
+//    registered in the registry (source generation fundamentally cannot cover arbitrary
+//    runtime types — see the class comment and file header of JsonSerialization.cs).
+// 4. Everything else verbatim.
 // Plus "#nullable disable" (solution builds with Nullable=enable); original BOM not carried over.
 #nullable disable
 using System;
@@ -22,7 +30,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Web;
 using System.Xml;
 using static System.Math;
@@ -244,22 +252,36 @@ namespace core.audiamus.aux.ex {
     public static string GetString (this byte[] bytes, Encoding enc = null) => Encoding.ASCII.GetString (bytes);
   }
 
+  /// <summary>
+  /// JSON helpers for the ConnectLib file-helper path (WriteTempJsonFile/WriteJsonFile/
+  /// ReadJsonFile etc.) and debug dumps. Task 7a: reflection-based serialization is gone —
+  /// all three helpers dispatch through the <see cref="JsonSerialization"/> source-generated
+  /// registry (the Task 7a AOT pattern; see JsonSerialization.cs file header). Registered
+  /// types keep the original JsonExtensions.Options semantics: indented, comment/trailing-
+  /// comma-tolerant reads, string enums, relaxed escaping, and
+  /// DefaultIgnoreCondition=WhenWritingNull — the ignore-null and enum/string-enum settings
+  /// are baked into the registering context (e.g. a Task 8 ConnectFileJsonContext for
+  /// Profile/Configuration; the settings-path ConnectJsonContext deliberately has NO
+  /// ignore-null, matching its original options). UNREGISTERED types return null/default —
+  /// a deliberate behavior change (the original reflectively serialized any runtime type;
+  /// source generation fundamentally cannot cover arbitrary runtime types, and annotating
+  /// the object-typed entry points would only relocate IL2070/IL2072 to every caller).
+  /// null/default matches these helpers' original catch-and-return-default contract, and
+  /// their callers (FileExtensions) already treat null as "nothing written/read". This is
+  /// the debug/dump + file-helper path — NOT the SettingsManager persistence path, which
+  /// throws NotSupportedException loudly for unregistered types (JsonSerialization).
+  /// </summary>
   public static class JsonExtensions {
-    public static JsonSerializerOptions Options { get; } = new JsonSerializerOptions {
-      WriteIndented = true,
-      ReadCommentHandling = JsonCommentHandling.Skip,
-      AllowTrailingCommas = true,
-      Converters ={
-        new JsonStringEnumConverter()
-      },
-      Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-      DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
 
     public static string SerializeToJsonAny (this object any) {
+      // Original: JsonSerializer.Serialize (any, any.GetType (), Options), catch -> null.
+      // (null input hit a NullReferenceException on any.GetType () -> caught -> null.)
+      if (any is null)
+        return null;
       try {
-        string result = JsonSerializer.Serialize (any, any.GetType (), Options);
-        return result;
+        if (!JsonSerialization.TryGetTypeInfo (any.GetType (), out var typeInfo))
+          return null;
+        return serialize (any, typeInfo);
       } catch (Exception) {
         return null;
       }
@@ -267,21 +289,38 @@ namespace core.audiamus.aux.ex {
 
 
     public static string SerializeToJson<T> (this T value) {
+      // Original: JsonSerializer.Serialize (value, typeof(T), Options), catch -> null.
       try {
-        string result = JsonSerializer.Serialize (value, typeof(T), Options);
-        return result;
+        if (!JsonSerialization.TryGetTypeInfo (typeof (T), out var typeInfo))
+          return null;
+        return serialize (value, typeInfo);
       } catch (Exception) {
         return null;
       }
     }
 
     public static T DeserializeJson<T> (this string json) {
+      // Original: JsonSerializer.Deserialize<T> (json, Options), catch -> default.
       try {
-        T result = JsonSerializer.Deserialize<T> (json, Options);
-        return result;
+        if (!JsonSerialization.TryGetTypeInfo (typeof (T), out var typeInfo))
+          return default (T);
+        return JsonSerializer.Deserialize (json, (JsonTypeInfo<T>) typeInfo);
       } catch (Exception) {
         return default (T);
       }
+    }
+
+    // Writer-based source-generated serialize: indentation + relaxed escaping via
+    // JsonWriterOptions (the original Options had both; neither can be baked into a
+    // [JsonSourceGenerationOptions] context — see JsonSerialization.cs header).
+    private static string serialize (object value, JsonTypeInfo typeInfo) {
+      using var buffer = new MemoryStream ();
+      using (var writer = new Utf8JsonWriter (buffer, new JsonWriterOptions {
+          Indented = true,
+          Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })) {
+        JsonSerializer.Serialize (writer, value, typeInfo);
+      }
+      return Encoding.UTF8.GetString (buffer.ToArray ());
     }
   }
 
