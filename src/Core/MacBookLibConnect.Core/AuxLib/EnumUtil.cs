@@ -1,4 +1,10 @@
-// Ported from src/AuxLib.core/EnumUtil.cs — verbatim (plus "#nullable disable"; original BOM not carried over).
+// Ported from src/AuxLib.core/EnumUtil.cs — verbatim except one AOT/trim fix (Verify gate
+// 2026-12-12): GetValues<T> now uses the Enum.GetValues<T>() generic overload instead of
+// Enum.GetValues(typeof(T)); the non-generic overload carries RequiresDynamicCodeAttribute
+// (warning IL3050 under Native AOT publish) and the generic overload is the fix the
+// diagnostic itself recommends. Verified value- and order-identical to the original for
+// plain/[Flags]/negative/sparse/gapped enums (scratch comparison, 2026-12-12).
+// Also: "#nullable disable" added; original BOM not carried over.
 #nullable disable
 using System;
 using System.Collections.Generic;
@@ -9,10 +15,11 @@ using core.audiamus.aux.ex;
 
 namespace core.audiamus.aux {
   public static class EnumUtil {
-    // Note: constraint System.Enum available in C# 7.3 
+    // Note: constraint System.Enum available in C# 7.3
+    // AOT/trim fix (Verify gate 2026-12-12): generic overload instead of Enum.GetValues (typeof (T))
+    // — see file header; value- and order-identical.
     public static IEnumerable<T> GetValues<T> () where T : struct, Enum {
-      var values = Enum.GetValues (typeof (T));
-      return values.Cast<T> ().ToList ();
+      return Enum.GetValues<T> ().ToList ();
     }
 
     // Note: constraint System.Enum available in C# 7.3 
