@@ -22,4 +22,14 @@
     <ProjectReference Include="..\MacBookLibConnect.Core\MacBookLibConnect.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Ground-truth sqlite_master/HIST/SEQ dump of a database migrated by the REAL
+         EF Core 9.0.21 migrations (original BookLibConnect sources, run in a scratch
+         project outside this repo). BooksDatabaseSqliteTests diffs the schema generated
+         by the hand-rolled layer against this file byte-for-byte. -->
+    <None Update="SchemaGroundTruth/ef_empty_database_schema.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>

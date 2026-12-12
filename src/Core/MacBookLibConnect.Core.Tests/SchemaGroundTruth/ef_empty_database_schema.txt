@@ -1,0 +1,296 @@
+### index | IX_AuthorBook_BooksId
+CREATE INDEX "IX_AuthorBook_BooksId" ON "AuthorBook" ("BooksId")
+### index | IX_Authors_Asin
+CREATE UNIQUE INDEX "IX_Authors_Asin" ON "Authors" ("Asin")
+### index | IX_Authors_Name
+CREATE INDEX "IX_Authors_Name" ON "Authors" ("Name")
+### index | IX_BookCodec_CodecsId
+CREATE INDEX "IX_BookCodec_CodecsId" ON "BookCodec" ("CodecsId")
+### index | IX_BookGenre_GenresId
+CREATE INDEX "IX_BookGenre_GenresId" ON "BookGenre" ("GenresId")
+### index | IX_BookLadder_LaddersId
+CREATE INDEX "IX_BookLadder_LaddersId" ON "BookLadder" ("LaddersId")
+### index | IX_BookNarrator_NarratorsId
+CREATE INDEX "IX_BookNarrator_NarratorsId" ON "BookNarrator" ("NarratorsId")
+### index | IX_Books_Asin
+CREATE UNIQUE INDEX "IX_Books_Asin" ON "Books" ("Asin")
+### index | IX_Books_PurchaseDate
+CREATE INDEX "IX_Books_PurchaseDate" ON "Books" ("PurchaseDate")
+### index | IX_ChapterInfos_BookId
+CREATE UNIQUE INDEX "IX_ChapterInfos_BookId" ON "ChapterInfos" ("BookId")
+### index | IX_ChapterInfos_ComponentId
+CREATE UNIQUE INDEX "IX_ChapterInfos_ComponentId" ON "ChapterInfos" ("ComponentId")
+### index | IX_Chapters_ChapterInfoId
+CREATE INDEX "IX_Chapters_ChapterInfoId" ON "Chapters" ("ChapterInfoId")
+### index | IX_Chapters_ParentChapterId
+CREATE INDEX "IX_Chapters_ParentChapterId" ON "Chapters" ("ParentChapterId")
+### index | IX_Components_Asin
+CREATE UNIQUE INDEX "IX_Components_Asin" ON "Components" ("Asin")
+### index | IX_Components_BookId
+CREATE INDEX "IX_Components_BookId" ON "Components" ("BookId")
+### index | IX_Conversions_BookId
+CREATE UNIQUE INDEX "IX_Conversions_BookId" ON "Conversions" ("BookId")
+### index | IX_Conversions_ComponentId
+CREATE UNIQUE INDEX "IX_Conversions_ComponentId" ON "Conversions" ("ComponentId")
+### index | IX_Genres_ExternalId
+CREATE UNIQUE INDEX "IX_Genres_ExternalId" ON "Genres" ("ExternalId")
+### index | IX_LadderRung_RungsOrderIdx_RungsGenreId
+CREATE INDEX "IX_LadderRung_RungsOrderIdx_RungsGenreId" ON "LadderRung" ("RungsOrderIdx", "RungsGenreId")
+### index | IX_Narrators_Asin
+CREATE UNIQUE INDEX "IX_Narrators_Asin" ON "Narrators" ("Asin")
+### index | IX_Narrators_Name
+CREATE INDEX "IX_Narrators_Name" ON "Narrators" ("Name")
+### index | IX_Rungs_GenreId
+CREATE INDEX "IX_Rungs_GenreId" ON "Rungs" ("GenreId")
+### index | IX_SeriesBooks_BookId
+CREATE INDEX "IX_SeriesBooks_BookId" ON "SeriesBooks" ("BookId")
+### index | IX_Series_Asin
+CREATE UNIQUE INDEX "IX_Series_Asin" ON "Series" ("Asin")
+### index | sqlite_autoindex_AuthorBook_1
+<NULL>
+### index | sqlite_autoindex_BookCodec_1
+<NULL>
+### index | sqlite_autoindex_BookGenre_1
+<NULL>
+### index | sqlite_autoindex_BookLadder_1
+<NULL>
+### index | sqlite_autoindex_BookNarrator_1
+<NULL>
+### index | sqlite_autoindex_LadderRung_1
+<NULL>
+### index | sqlite_autoindex_Rungs_1
+<NULL>
+### index | sqlite_autoindex_SeriesBooks_1
+<NULL>
+### index | sqlite_autoindex___EFMigrationsHistory_1
+<NULL>
+### table | Accounts
+CREATE TABLE "Accounts" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Accounts" PRIMARY KEY AUTOINCREMENT,
+    "Alias" TEXT NULL,
+    "AudibleId" TEXT NULL
+)
+### table | AuthorBook
+CREATE TABLE "AuthorBook" (
+    "AuthorsId" INTEGER NOT NULL,
+    "BooksId" INTEGER NOT NULL,
+    CONSTRAINT "PK_AuthorBook" PRIMARY KEY ("AuthorsId", "BooksId"),
+    CONSTRAINT "FK_AuthorBook_Authors_AuthorsId" FOREIGN KEY ("AuthorsId") REFERENCES "Authors" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_AuthorBook_Books_BooksId" FOREIGN KEY ("BooksId") REFERENCES "Books" ("Id") ON DELETE CASCADE
+)
+### table | Authors
+CREATE TABLE "Authors" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Authors" PRIMARY KEY AUTOINCREMENT,
+    "Asin" TEXT NULL,
+    "Name" TEXT NULL
+)
+### table | BookCodec
+CREATE TABLE "BookCodec" (
+    "BooksId" INTEGER NOT NULL,
+    "CodecsId" INTEGER NOT NULL,
+    CONSTRAINT "PK_BookCodec" PRIMARY KEY ("BooksId", "CodecsId"),
+    CONSTRAINT "FK_BookCodec_Books_BooksId" FOREIGN KEY ("BooksId") REFERENCES "Books" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_BookCodec_Codecs_CodecsId" FOREIGN KEY ("CodecsId") REFERENCES "Codecs" ("Id") ON DELETE CASCADE
+)
+### table | BookGenre
+CREATE TABLE "BookGenre" (
+    "BooksId" INTEGER NOT NULL,
+    "GenresId" INTEGER NOT NULL,
+    CONSTRAINT "PK_BookGenre" PRIMARY KEY ("BooksId", "GenresId"),
+    CONSTRAINT "FK_BookGenre_Books_BooksId" FOREIGN KEY ("BooksId") REFERENCES "Books" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_BookGenre_Genres_GenresId" FOREIGN KEY ("GenresId") REFERENCES "Genres" ("Id") ON DELETE CASCADE
+)
+### table | BookLadder
+CREATE TABLE "BookLadder" (
+    "BooksId" INTEGER NOT NULL,
+    "LaddersId" INTEGER NOT NULL,
+    CONSTRAINT "PK_BookLadder" PRIMARY KEY ("BooksId", "LaddersId"),
+    CONSTRAINT "FK_BookLadder_Books_BooksId" FOREIGN KEY ("BooksId") REFERENCES "Books" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_BookLadder_Ladders_LaddersId" FOREIGN KEY ("LaddersId") REFERENCES "Ladders" ("Id") ON DELETE CASCADE
+)
+### table | BookNarrator
+CREATE TABLE "BookNarrator" (
+    "BooksId" INTEGER NOT NULL,
+    "NarratorsId" INTEGER NOT NULL,
+    CONSTRAINT "PK_BookNarrator" PRIMARY KEY ("BooksId", "NarratorsId"),
+    CONSTRAINT "FK_BookNarrator_Books_BooksId" FOREIGN KEY ("BooksId") REFERENCES "Books" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_BookNarrator_Narrators_NarratorsId" FOREIGN KEY ("NarratorsId") REFERENCES "Narrators" ("Id") ON DELETE CASCADE
+)
+### table | Books
+CREATE TABLE "Books" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Books" PRIMARY KEY AUTOINCREMENT,
+    "AdultProduct" INTEGER NULL,
+    "Asin" TEXT NULL,
+    "AverageRating" REAL NULL,
+    "BitRate" INTEGER NULL,
+    "CoverImageFile" TEXT NULL,
+    "CoverImageUrl" TEXT NULL,
+    "Deleted" INTEGER NULL,
+    "DeliveryType" INTEGER NULL,
+    "FileCodec" INTEGER NULL,
+    "FileSizeBytes" INTEGER NULL,
+    "Language" TEXT NULL,
+    "LicenseIv" TEXT NULL,
+    "LicenseKey" TEXT NULL,
+    "MerchandisingSummary" TEXT NULL,
+    "PublisherName" TEXT NULL,
+    "PublisherSummary" TEXT NULL,
+    "PurchaseDate" TEXT NULL,
+    "ReleaseDate" TEXT NULL,
+    "RunTimeLengthSeconds" INTEGER NULL,
+    "SampleRate" INTEGER NULL,
+    "Sku" TEXT NULL,
+    "SkuLite" TEXT NULL,
+    "Subtitle" TEXT NULL,
+    "Title" TEXT NULL,
+    "Unabridged" INTEGER NULL
+, "DownloadQuality" INTEGER NULL)
+### table | ChapterInfos
+CREATE TABLE "ChapterInfos" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_ChapterInfos" PRIMARY KEY AUTOINCREMENT,
+    "BookId" INTEGER NULL,
+    "BrandIntroDurationMs" INTEGER NOT NULL,
+    "BrandOutroDurationMs" INTEGER NOT NULL,
+    "ComponentId" INTEGER NULL,
+    "IsAccurate" INTEGER NULL,
+    "RuntimeLengthMs" INTEGER NOT NULL,
+    CONSTRAINT "FK_ChapterInfos_Books_BookId" FOREIGN KEY ("BookId") REFERENCES "Books" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_ChapterInfos_Components_ComponentId" FOREIGN KEY ("ComponentId") REFERENCES "Components" ("Id") ON DELETE CASCADE
+)
+### table | Chapters
+CREATE TABLE "Chapters" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Chapters" PRIMARY KEY AUTOINCREMENT,
+    "ChapterInfoId" INTEGER NULL,
+    "LengthMs" INTEGER NOT NULL,
+    "ParentChapterId" INTEGER NULL,
+    "StartOffsetMs" INTEGER NOT NULL,
+    "Title" TEXT NULL,
+    CONSTRAINT "FK_Chapters_ChapterInfos_ChapterInfoId" FOREIGN KEY ("ChapterInfoId") REFERENCES "ChapterInfos" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_Chapters_Chapters_ParentChapterId" FOREIGN KEY ("ParentChapterId") REFERENCES "Chapters" ("Id") ON DELETE CASCADE
+)
+### table | Codecs
+CREATE TABLE "Codecs" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Codecs" PRIMARY KEY AUTOINCREMENT,
+    "Name" INTEGER NOT NULL
+)
+### table | Components
+CREATE TABLE "Components" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Components" PRIMARY KEY AUTOINCREMENT,
+    "Asin" TEXT NULL,
+    "Title" TEXT NULL,
+    "PartNumber" INTEGER NOT NULL,
+    "RunTimeLengthSeconds" INTEGER NULL,
+    "FileSizeBytes" INTEGER NULL,
+    "SampleRate" INTEGER NULL,
+    "BitRate" INTEGER NULL,
+    "FileCodec" INTEGER NULL,
+    "Sku" TEXT NULL,
+    "SkuLite" TEXT NULL,
+    "LicenseKey" TEXT NULL,
+    "LicenseIv" TEXT NULL,
+    "BookId" INTEGER NOT NULL, "DownloadQuality" INTEGER NULL,
+    CONSTRAINT "FK_Components_Books_BookId" FOREIGN KEY ("BookId") REFERENCES "Books" ("Id") ON DELETE CASCADE
+)
+### table | Conversions
+CREATE TABLE "Conversions" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Conversions" PRIMARY KEY AUTOINCREMENT,
+    "AccountId" INTEGER NOT NULL,
+    "AveTrackLengthMinutes" INTEGER NULL,
+    "BookId" INTEGER NULL,
+    "ChapterMarkAdjusting" INTEGER NULL,
+    "ComponentId" INTEGER NULL,
+    "ConvFormat" INTEGER NULL,
+    "ConvMode" INTEGER NULL,
+    "DestDirectory" TEXT NULL,
+    "DownloadFileName" TEXT NULL,
+    "LastUpdate" TEXT NOT NULL,
+    "Mp4AAudio" INTEGER NULL,
+    "NamedChapters" INTEGER NULL,
+    "PreferEmbChapMarks" INTEGER NULL,
+    "ReducedBitRate" INTEGER NULL,
+    "Region" INTEGER NOT NULL,
+    "ShortChapDurSeconds" INTEGER NULL,
+    "State" INTEGER NOT NULL,
+    "VariableBitRate" INTEGER NULL,
+    "VeryShortChapDurSeconds" INTEGER NULL,
+    CONSTRAINT "FK_Conversions_Books_BookId" FOREIGN KEY ("BookId") REFERENCES "Books" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_Conversions_Components_ComponentId" FOREIGN KEY ("ComponentId") REFERENCES "Components" ("Id") ON DELETE CASCADE
+)
+### table | Genres
+CREATE TABLE "Genres" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Genres" PRIMARY KEY AUTOINCREMENT,
+    "ExternalId" INTEGER NOT NULL,
+    "Name" TEXT NULL
+)
+### table | LadderRung
+CREATE TABLE "LadderRung" (
+    "LaddersId" INTEGER NOT NULL,
+    "RungsOrderIdx" INTEGER NOT NULL,
+    "RungsGenreId" INTEGER NOT NULL,
+    CONSTRAINT "PK_LadderRung" PRIMARY KEY ("LaddersId", "RungsOrderIdx", "RungsGenreId"),
+    CONSTRAINT "FK_LadderRung_Ladders_LaddersId" FOREIGN KEY ("LaddersId") REFERENCES "Ladders" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_LadderRung_Rungs_RungsOrderIdx_RungsGenreId" FOREIGN KEY ("RungsOrderIdx", "RungsGenreId") REFERENCES "Rungs" ("OrderIdx", "GenreId") ON DELETE CASCADE
+)
+### table | Ladders
+CREATE TABLE "Ladders" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Ladders" PRIMARY KEY AUTOINCREMENT
+)
+### table | Narrators
+CREATE TABLE "Narrators" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Narrators" PRIMARY KEY AUTOINCREMENT,
+    "Asin" TEXT NULL,
+    "Name" TEXT NULL
+)
+### table | PseudoAsins
+CREATE TABLE "PseudoAsins" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_PseudoAsins" PRIMARY KEY,
+    "LatestId" INTEGER NOT NULL
+)
+### table | Rungs
+CREATE TABLE "Rungs" (
+    "OrderIdx" INTEGER NOT NULL,
+    "GenreId" INTEGER NOT NULL,
+    CONSTRAINT "PK_Rungs" PRIMARY KEY ("OrderIdx", "GenreId"),
+    CONSTRAINT "FK_Rungs_Genres_GenreId" FOREIGN KEY ("GenreId") REFERENCES "Genres" ("Id") ON DELETE CASCADE
+)
+### table | Series
+CREATE TABLE "Series" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_Series" PRIMARY KEY AUTOINCREMENT,
+    "Asin" TEXT NULL,
+    "Title" TEXT NULL,
+    "Sku" TEXT NULL,
+    "SkuLite" TEXT NULL
+)
+### table | SeriesBooks
+CREATE TABLE "SeriesBooks" (
+    "SeriesId" INTEGER NOT NULL,
+    "BookId" INTEGER NOT NULL,
+    "BookNumber" INTEGER NOT NULL,
+    "SubNumber" INTEGER NULL, "Sequence" TEXT NULL, "Sort" INTEGER NULL,
+    CONSTRAINT "PK_SeriesBooks" PRIMARY KEY ("SeriesId", "BookId"),
+    CONSTRAINT "FK_SeriesBooks_Books_BookId" FOREIGN KEY ("BookId") REFERENCES "Books" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_SeriesBooks_Series_SeriesId" FOREIGN KEY ("SeriesId") REFERENCES "Series" ("Id") ON DELETE CASCADE
+)
+### table | __EFMigrationsHistory
+CREATE TABLE "__EFMigrationsHistory" (
+    "MigrationId" TEXT NOT NULL CONSTRAINT "PK___EFMigrationsHistory" PRIMARY KEY,
+    "ProductVersion" TEXT NOT NULL
+)
+### table | __EFMigrationsLock
+CREATE TABLE "__EFMigrationsLock" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK___EFMigrationsLock" PRIMARY KEY,
+    "Timestamp" TEXT NOT NULL
+)
+### table | sqlite_sequence
+CREATE TABLE sqlite_sequence(name,seq)
+HIST | 20220107145340_InitialCreate | 9.0.21
+HIST | 20220119172449_SeriesSeq | 9.0.21
+HIST | 20220122181409_ChapterTree | 9.0.21
+HIST | 20220210175323_NullableDeleted | 9.0.21
+HIST | 20220219161122_DownloadQuality | 9.0.21
+SEQ | Books | 0
+SEQ | ChapterInfos | 0
+SEQ | Chapters | 0
+SEQ | Conversions | 0
+journal_mode=wal
+foreign_keys=1

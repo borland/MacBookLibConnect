@@ -8,4 +8,12 @@
          PublishAot is enabled at publish time via src/Core/publish-macos.sh (Task 11). -->
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Task 6 / plan Q1: hand-rolled SQLite data access replacing EF Core.
+         Version 11.0.1 = newest on nuget.org (2026-12-12) and matches the net11.0
+         target framework; pulls Microsoft.Data.Sqlite.Core + SQLitePCLRaw.bundle_e_sqlite3
+         (native e_sqlite3 bundle — P/Invoke based, AOT-friendly; verify at Task 11 publish). -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+  </ItemGroup>
+
 </Project>
