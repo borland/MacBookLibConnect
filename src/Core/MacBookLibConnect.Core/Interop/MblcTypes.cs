@@ -61,7 +61,8 @@ namespace MacBookLibConnect.Interop {
   public enum MblcEventKind : int {
     /// <summary>
     /// A conversion changed state. itemId = conversion DB Id, state = EConversionState ordinal,
-    /// message = the book/component ASIN (the row key; malloc'd, caller frees).
+    /// message = the book/component ASIN (the row key; core-allocated — free via
+    /// mblc_string_free, NOT libc malloc; see the STRING OWNERSHIP header above).
     /// </summary>
     STATE_CHANGED = 0,
     /// <summary>
@@ -74,13 +75,14 @@ namespace MacBookLibConnect.Interop {
     PROGRESS = 1,
     /// <summary>
     /// A formatted log line (Logging level filter already applied). message = the line
-    /// (malloc'd, caller frees). Invoked from whichever thread logged.
+    /// (core-allocated — free via mblc_string_free, NOT libc malloc). Invoked from whichever
+    /// thread logged.
     /// </summary>
     LOG = 2,
     /// <summary>
     /// A background operation (library sync / convert) reached a terminal state.
     /// opHandle = the operation, status = MBLC_OK / MBLC_ERR_CANCELLED / MBLC_ERR_* ,
-    /// message = optional detail (malloc'd, caller frees).
+    /// message = optional detail (core-allocated — free via mblc_string_free, NOT libc malloc).
     /// </summary>
     OPERATION_COMPLETED = 3,
   }

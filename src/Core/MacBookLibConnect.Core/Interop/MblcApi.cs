@@ -22,9 +22,10 @@
 //   `delegate* unmanaged[Cdecl]<MblcEvent*, void*, void>` function pointer (AOT-safe).
 // - Events fire FROM WORKER THREADS (the Swift side marshals to its main actor); callback
 //   invocations are serialized (MblcState.EventLock) and handlers must not block.
-// - AllowUnsafeBlocks: the Core csproj keeps `<AllowUnsafeBlocks>false</AllowUnsafeBlocks>`;
-//   only these facade types are marked `unsafe` (per-class, minimal change — the brief's
-//   preferred option).
+// - AllowUnsafeBlocks: the Core csproj sets `<AllowUnsafeBlocks>true</AllowUnsafeBlocks>`
+//   project-wide (the minimal-change option, documented in the csproj comment — the facade is
+//   pointer-heavy, so per-class marking would touch nearly every member anyway); `unsafe`
+//   itself appears only in the Interop files (grep-verified at Task 11 verification).
 // - Bools cross the boundary as int (0/non-zero) on BOTH sides — C `_Bool` (1 byte) vs the
 //   CLR's bool marshaling is ambiguous under [UnmanagedCallersOnly]; int is unambiguous.
 //   mblc.h declares them as int accordingly.
