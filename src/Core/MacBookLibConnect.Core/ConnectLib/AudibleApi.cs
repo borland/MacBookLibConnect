@@ -9,7 +9,9 @@
 //     following the original codebase's own "internal instead of private for testing only"
 //     convention (the original already exposes an `internal AudibleApi(BookLibrary, int,
 //     ERegion)` testing constructor); plan Task 12 lists decryptLicense as a fidelity-test
-//     target. No behavior change.
+//     target. No behavior change. Task 12 (2026-12-12) applied the same tweak to
+//     `buildlicenseRequestBody` (the license-request-body JSON fidelity-test target); the
+//     original keeps it `private static` — testing-only, no behavior change.
 // (5) CA2022 analyzer warning suppressed at the decryptLicense CryptoStream.Read call — the
 //     original deliberately performs a single inexact read of the whole in-memory stream and
 //     trims the zero padding via the TakeWhile (b != 0) below; the net11 SDK enables CA2022 by
@@ -525,7 +527,9 @@ namespace core.audiamus.connect {
       return await callAudibleApiSignedForStringAsync (url, jsonBody);
     }
 
-    private static string buildlicenseRequestBody (EDownloadQuality quality) {
+    // internal instead of private for testing only (plan Task 12 — license-request-body JSON
+    // fidelity test; same testing-visibility convention as decryptLicense, file header (4)).
+    internal static string buildlicenseRequestBody (EDownloadQuality quality) {
       string json = $@"{{ 
         ""consumption_type"": ""Download"",
         ""supported_drm_types"": [""Adrm"", ""Mpeg""],

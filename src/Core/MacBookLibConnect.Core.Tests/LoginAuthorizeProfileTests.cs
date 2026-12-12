@@ -86,6 +86,61 @@ public class LoginAuthorizeProfileTests {
     Assert.Throws<ArgumentException> (() => login.BuildAuthUri (ERegion.fr, true));
   }
 
+  // Plan Task 12 — BuildAuthUri param set for de/uk (the us case above + the pre-Amazon
+  // restriction are Task 8's; these fill the remaining checklist item "BuildAuthUri param set
+  // for us/de/uk"). Param list + values verbatim from the original Login.cs:37-91 (diff-verified):
+  // per-region base/return_to domains, assoc_handle, marketPlaceId from the locale table;
+  // the PKCE params are region-independent. Query values are WebUtility.UrlEncode'd by
+  // ToQueryString (uppercase %3A/%2F escapes — same encoder as the us test's device%3A).
+  [Theory]
+  [InlineData (ERegion.de, "de", "AN7V1F1VY261K", "amzn_audible_ios_de",
+      "https%3A%2F%2Fwww.amazon.de%2Fap%2Fmaplanding")]
+  [InlineData (ERegion.uk, "co.uk", "A2I9A3Q2GNFNGQ", "amzn_audible_ios_uk",
+      "https%3A%2F%2Fwww.amazon.co.uk%2Fap%2Fmaplanding")]
+  public void BuildAuthUri_DeUk_OriginalParamSetPerRegion (
+      ERegion region, string domain, string marketPlaceId, string assocHandle, string returnToEncoded) {
+    var login = new AudibleLogin ();
+    Uri uri = login.BuildAuthUri (region, false);
+
+    Assert.Equal (region, login.Region);
+    Assert.False (login.WithPreAmazonUsername);
+    Assert.StartsWith ($"https://www.amazon.{domain}/ap/signin?", uri.ToString ());
+
+    string q = uri.Query;
+    Assert.Contains ($"marketPlaceId={marketPlaceId}", q);
+    Assert.Contains ($"openid.assoc_handle={assocHandle}", q);
+    Assert.Contains ($"openid.return_to={returnToEncoded}", q);
+    // region-independent PKCE/oauth params (same set as the us test)
+    Assert.Contains ("openid.oa2.code_challenge_method=S256", q);
+    Assert.Contains ("openid.oa2.code_challenge=" + Uri.EscapeDataString (login.CodeChallengeB64), q);
+    Assert.Contains ("openid.oa2.client_id=device%3A" + login.ClientId, q);
+    Assert.Equal (login.CodeChallengeB64,
+        AudibleLogin.createSHA256CodeChallenge (login.CodeVerifierB64));
+  }
+
+  [Fact]
+  public void BuildAuthUri_PreAmazonUsername_AcceptedForDeUkUs_AudibleDomainAndPrivatePoolPageId () {
+    // the accepted side of the restriction (the fr rejection above is Task 8's): for de/uk/us
+    // the original switches to the Audible domain, the lap_ assoc handle and the privatepool
+    // pageId (original Login.cs:57-61)
+    foreach (ERegion region in new [] { ERegion.de, ERegion.uk, ERegion.us }) {
+      var login = new AudibleLogin ();
+      Uri uri = login.BuildAuthUri (region, withPreAmazonUsername: true);
+      ILocale locale = region.FromCountryCode ();
+
+      Assert.Equal (region, login.Region);
+      Assert.True (login.WithPreAmazonUsername);
+      Assert.StartsWith ($"https://www.audible.{locale.Domain}/ap/signin?", uri.ToString ());
+
+      string q = uri.Query;
+      Assert.Contains ($"openid.return_to=https%3A%2F%2Fwww.audible.{locale.Domain}%2Fap%2Fmaplanding", q);
+      Assert.Contains ($"openid.assoc_handle=amzn_audible_ios_lap_{region}", q);
+      Assert.Contains ("pageId=amzn_audible_ios_privatepool", q);
+      // marketPlaceId is region-independent of the pre-Amazon switch
+      Assert.Contains ($"marketPlaceId={locale.MarketPlaceId}", q);
+    }
+  }
+
   // --- Authorize.cs ---
 
   [Fact]

@@ -42,11 +42,12 @@ public class BookLibraryTests : IDisposable {
 
     // A product exercising: pseudo-ASIN author (asin null), real-ASIN narrator, a component
     // relationship, a series relationship ("2.5" -> BookNumber 2 / SubNumber 5, sort 7),
-    // a genre ladder, and a codec.
-    static List<Json.Product> MakeProducts () => new () {
+    // a genre ladder, and a codec. (Task 12: title parameterized for the filename-truncation
+    // test; the default keeps every existing call site unchanged.)
+    static List<Json.Product> MakeProducts (string title = "Test Book") => new () {
         new Json.Product {
             asin = "B0TEST0001",
-            title = "Test Book",
+            title = title,
             runtime_length_min = 60,
             purchase_date = new DateTime (2024, 5, 1, 0, 0, 0, DateTimeKind.Utc),
             content_delivery_type = "SinglePartBook",
@@ -161,12 +162,14 @@ public class BookLibraryTests : IDisposable {
 
     // ---------------------------------------------------------------- license + chapters
 
-    static Json.ContentLicense MakeLicense () => new Json.ContentLicense {
+    // (Task 12: contentFormat parameterized for the setDownloadFilenameAndCodec branch tests;
+    // the default keeps every existing call site unchanged.)
+    static Json.ContentLicense MakeLicense (string contentFormat = "aax_44_128") => new Json.ContentLicense {
         voucher = new Json.Voucher { key = "KEY123", iv = "IV456" },
         content_metadata = new Json.ContentMetadata {
             content_url = new Json.ContentUrl { offline_url = "https://example.invalid/download" },
             content_reference = new Json.ContentReference {
-                content_format = "aax_44_128",
+                content_format = contentFormat,
                 content_size_in_bytes = 12345
             },
             chapter_info = new Json.ChapterInfo {
@@ -240,6 +243,69 @@ public class BookLibraryTests : IDisposable {
         var accu2 = new List<List<ChapterExtract>> ();
         IEnumerable<Chapter> flat2 = lib2.GetChaptersFlattened (book2, accu2);
         Assert.Equal (new [] { "Ch 1", "Ch 2", "Ch 2.1" }, flat2.Select (c => c.Title));
+    }
+
+    // ---------------------------------------------------------------- setDownloadFilenameAndCodec
+    // Plan Task 12 — naming-rule branch coverage the full-form test above does not reach:
+    // {title20}_{asin}_LC[_{bitrate}[_{samplerate}]] (BookLibrary.cs setDownloadFilenameAndCodec,
+    // verbatim port). All three go through the PUBLIC UpdateLicenseAndChapters path (no Core
+    // visibility tweak needed — the method itself stays private as in the original).
+
+    [Fact]
+    public async Task UpdateLicenseAndChapters_TitleOver20Chars_TruncatedInFilename () {
+        BookLibrary lib = await NewLibraryAsync ();
+        // 40-char title; Prune leaves it unchanged (no invalid/doubtful chars), then
+        // Substring (0, min (20, len)) -> "Audiobook With A Ver"
+        await lib.AddRemBooksAsync (MakeProducts ("Audiobook With A Very Long Title Indeed"),
+            TestProfileId, resync: false);
+
+        Conversion conversion = Assert.Single (lib.GetBooks (TestProfileId)).Conversion;
+        string dlldir = Path.Combine (_dir, "dl");
+        conversion.DownloadFileName = dlldir;
+
+        // codec still parses (aax_44_128) -> the quality suffix survives the truncation
+        var aq = lib.UpdateLicenseAndChapters (MakeLicense (), conversion, EDownloadQuality.Normal);
+
+        Assert.Equal (128, aq.BitRate);
+        Assert.Equal (44100, aq.SampleRate);
+        Assert.Equal (Path.Combine (dlldir, "Audiobook With A Ver_B0TEST0001_LC_128_44100"),
+            conversion.DownloadFileName);
+    }
+
+    [Fact]
+    public async Task UpdateLicenseAndChapters_CodecAaxWithoutQualityParts_FilenameEndsAtLC () {
+        BookLibrary lib = await NewLibraryAsync ();
+        await lib.AddRemBooksAsync (MakeProducts (), TestProfileId, resync: false);
+
+        Conversion conversion = Assert.Single (lib.GetBooks (TestProfileId)).Conversion;
+        string dlldir = Path.Combine (_dir, "dl");
+        conversion.DownloadFileName = dlldir;
+
+        // "aax" parses as ECodec but ToQuality returns default (name.SplitTrim ('_') has
+        // < 3 parts) -> no _bitrate/_samplerate suffix; the codec IS still recorded
+        var aq = lib.UpdateLicenseAndChapters (MakeLicense ("aax"), conversion, EDownloadQuality.Normal);
+
+        Assert.Null (aq);
+        Assert.Equal (Path.Combine (dlldir, "Test Book_B0TEST0001_LC"), conversion.DownloadFileName);
+        Assert.Equal<ECodec?> (ECodec.aax, conversion.Book.FileCodec);
+    }
+
+    [Fact]
+    public async Task UpdateLicenseAndChapters_UnparseableContentFormat_FilenameEndsAtLC_CodecUnset () {
+        BookLibrary lib = await NewLibraryAsync ();
+        await lib.AddRemBooksAsync (MakeProducts (), TestProfileId, resync: false);
+
+        Conversion conversion = Assert.Single (lib.GetBooks (TestProfileId)).Conversion;
+        string dlldir = Path.Combine (_dir, "dl");
+        conversion.DownloadFileName = dlldir;
+
+        // Enum.TryParse<ECodec> fails -> FileCodec untouched (null), no suffix, aq null
+        var aq = lib.UpdateLicenseAndChapters (MakeLicense ("bogus_format"),
+            conversion, EDownloadQuality.Normal);
+
+        Assert.Null (aq);
+        Assert.Equal (Path.Combine (dlldir, "Test Book_B0TEST0001_LC"), conversion.DownloadFileName);
+        Assert.Null (conversion.Book.FileCodec);
     }
 
     // ---------------------------------------------------------------- persistent state round-trip

@@ -46,6 +46,11 @@
 //    optional SymmetricEncryptor encryption (token via ConfigTokenDelegate — the concrete
 //    hardware-token implementation is ConfigTokenProvider.getConfigurationToken, ConfigToken.cs;
 //    AudibleClient's own getConfigurationToken is Task 10).
+// 6. Task 12 (2026-12-12): Configuration.encrypt/decrypt `private` -> `internal` — testing-only
+//    visibility change following the original codebase's own "internal instead of private for
+//    testing only" convention (plan Task 12 lists the Configuration encrypt/decrypt round-trip
+//    via SymmetricEncryptor as a fidelity-test target; the methods are pure — no file I/O —
+//    so they are testable without touching the real user config directory). No behavior change.
 #nullable disable
 using System;
 using System.Collections.Generic;
@@ -329,7 +334,9 @@ namespace core.audiamus.connect {
       await config.WriteJsonFileAsync (CONFIG_DIR, this.GetType().Name);
     }
 
-    private static void encrypt (SerializableConfig configuration, string token) {
+    // internal instead of private for testing only (plan Task 12 — Configuration
+    // encrypt/decrypt round-trip fidelity test; see file header deviation 6).
+    internal static void encrypt (SerializableConfig configuration, string token) {
       if (configuration.Profiles is null)
         return;
 
@@ -344,7 +351,9 @@ namespace core.audiamus.connect {
       configuration.Profiles = null;
     }
 
-    private static void decrypt (SerializableConfig configuration, string token) {
+    // internal instead of private for testing only (plan Task 12 — Configuration
+    // encrypt/decrypt round-trip fidelity test; see file header deviation 6).
+    internal static void decrypt (SerializableConfig configuration, string token) {
       if (configuration.Secure is null || configuration.Secure.IsNullOrWhiteSpace())
         return;
       try {

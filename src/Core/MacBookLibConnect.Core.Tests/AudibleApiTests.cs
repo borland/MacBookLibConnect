@@ -10,8 +10,10 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 using core.audiamus.adb.json;
+using core.audiamus.booksdb;
 using core.audiamus.common;
 using core.audiamus.connect;
+using core.audiamus.connect.ex;
 using Xunit;
 
 namespace MacBookLibConnect.Core.Tests;
@@ -100,5 +102,39 @@ public class AudibleApiTests {
     api.decryptLicense (license);
 
     Assert.Null (license.voucher);
+  }
+
+  // Plan Task 12 — license-request-body JSON validity + required fields (checklist item).
+  // buildlicenseRequestBody got a testing-only private->internal visibility tweak (AudibleApi.cs
+  // file header (4)); the body itself is verbatim from the original AudibleApi.cs:500-514 —
+  // verbatim-interpolated, CompactJson'd, then ValidateJson'd (throwing InvalidOperationException
+  // on invalid — unreachable for any EDownloadQuality value, pinned here for Normal).
+  [Fact]
+  public void BuildLicenseRequestBody_ValidCompactJsonWithRequiredFields () {
+    string json = AudibleApi.buildlicenseRequestBody (EDownloadQuality.Normal);
+
+    Assert.True (json.ValidateJson ());
+    // CompactJson: no whitespace survives outside strings (and this body has none inside)
+    Assert.DoesNotContain ("\n", json);
+    Assert.DoesNotContain (" ", json);
+
+    // exact compact form — independent expectation of the whole body (original field set,
+    // order, and the quality enum's ToString interpolation)
+    Assert.Equal (
+        "{\"consumption_type\":\"Download\",\"supported_drm_types\":[\"Adrm\",\"Mpeg\"],"
+        + "\"quality\":\"Normal\",\"response_groups\":\"last_position_heard,pdf_url,"
+        + "content_reference,chapter_info\"}",
+        json);
+
+    // required-field spot checks (readable form of the same assertions)
+    Assert.Contains ("\"consumption_type\":\"Download\"", json);
+    Assert.Contains ("\"supported_drm_types\":[\"Adrm\",\"Mpeg\"]", json);
+    Assert.Contains ("\"quality\":\"Normal\"", json);
+    Assert.Contains ("\"response_groups\":\"last_position_heard,pdf_url,content_reference,chapter_info\"", json);
+
+    // the quality field tracks the enum's name (the original interpolates {quality} directly —
+    // no reduced-choices mapping on this path)
+    Assert.Contains ("\"quality\":\"Extreme\"",
+        AudibleApi.buildlicenseRequestBody (EDownloadQuality.Extreme));
   }
 }
