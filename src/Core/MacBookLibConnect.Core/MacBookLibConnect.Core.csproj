@@ -2,7 +2,12 @@
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <!-- Task 11 (2026-12-12): solution-wide for Core. The C-ABI facade (Interop/Mblc*.cs)
+         is pointer-heavy (byte*, NativeMemory, function pointers); flipping per-class would
+         require marking nearly every member of the six facade files unsafe anyway, so the
+         minimal-change option is the project-level flag. Rest of the core remains unsafe-free
+         (grep-checked at Task 11 verification). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>MacBookLibConnect</RootNamespace>
     <!-- Native AOT compatibility is a design goal (plan.md Section 2.3);
          PublishAot is enabled at publish time via src/Core/publish-macos.sh (Task 11). -->

@@ -1,4 +1,7 @@
 // Ported from src/AuxLib.core/Logging.cs — verbatim (plus "#nullable disable"; original BOM not carried over).
+// Task 11 deviation (2026-12-12): added the static LineSink event below (formatted-line sink
+// for the C-ABI event callback, MblcState.OnLogLine) — outside the original port; nothing else
+// in this file changed.
 #nullable disable
 using System;
 using System.Collections.Generic;
@@ -84,6 +87,15 @@ namespace core.audiamus.aux {
       get => Instance._prettyTypeNameLevel;
       set => Instance._prettyTypeNameLevel = value;
     }
+
+    // Task 11 (2026-12-12): sink for formatted log lines (C-ABI event callback wiring).
+    // Invoked OUTSIDE _lockable (so a slow handler cannot block file writes); handlers must
+    // not call back into Logging on the same thread — re-entrancy is suppressed by the
+    // ThreadStatic guard (the callback would otherwise re-enter and interleave lines).
+    public static event Action<string> LineSink;
+
+    [ThreadStatic]
+    private static bool _inLineSink;
 
     #endregion Public Properties
     #region Private Properties
@@ -311,6 +323,17 @@ namespace core.audiamus.aux {
           Writer.Flush ();
         else
           _linecount++;
+      }
+
+      // Task 11 (2026-12-12): outside the lock — see LineSink docs above.
+      Action<string> sink = LineSink;
+      if (sink is not null && !_inLineSink) {
+        _inLineSink = true;
+        try {
+          sink (s);
+        } finally {
+          _inLineSink = false;
+        }
       }
     }
 

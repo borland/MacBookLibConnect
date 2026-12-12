@@ -1,0 +1,7 @@
+// Module map for the MacBookLibConnect core C-ABI surface (plan.md Task 11).
+// Swift consumers: point the Clang module importer at this directory (e.g. via
+// -Xcc -fmodule-map-file=... or a header search path containing macos/Interop).
+module MBLC {
+  header "include/mblc.h"
+  export *
+}
