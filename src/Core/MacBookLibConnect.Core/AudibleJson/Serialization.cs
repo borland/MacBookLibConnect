@@ -18,12 +18,12 @@
 //    Deserialize(string) with catch-log-return-default) is unchanged, so all original
 //    call sites (AudibleApi.cs, Authorize.cs, AaxExporter.cs) keep working without
 //    modification.
-// 2. The original's AuxLib dependencies are NOT pulled forward (kept minimal per the
-//    Task 2 brief): the catch-block logging call (Logging.Log + ExException.Summary,
-//    AuxLib.core) is deferred until Task 3 ports AuxLib.core. Default behavior is
-//    unchanged: Logging.Level defaults to -1, so the original level-1 message was only
-//    emitted when logging was explicitly enabled.
-//    >>> TASK 3: restore the logging call in Deserialize's catch block (see below). <<<
+// 2. The original's AuxLib dependencies were not pulled forward in Task 2 (kept minimal
+//    per the Task 2 brief): the catch-block logging call (Logging.Log + ExException.Summary,
+//    AuxLib.core) was deferred until Task 3. Task 3 (2026-12-12) restored it verbatim —
+//    the catch block now matches the original exactly. Default behavior is unchanged:
+//    Logging.Level defaults to -1, so the level-1 message is only emitted when logging
+//    was explicitly enabled.
 // 3. `#nullable disable` added because the original predates nullable annotations
 //    (the ported solution builds with Nullable=enable).
 #nullable disable
@@ -34,6 +34,8 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using core.audiamus.aux;
+using core.audiamus.aux.ex;
 
 namespace core.audiamus.adb.json {
 
@@ -103,10 +105,8 @@ namespace core.audiamus.adb.json {
         // Read-side semantics (comment/trailing-comma tolerance, case-sensitive names,
         // string enums) come from the options baked into the source-generated context.
         return JsonSerializer.Deserialize<T> (json, AudibleJsonContext.TypeInfoFor<T> ());
-      } catch (Exception) {
-        // Original line (requires AuxLib, ported in Task 3 — restore there):
-        //   Logging.Log (1, typeof (Serialization<T>), () => exc.Summary ());
-        // with `catch (Exception exc)` instead of `catch (Exception)`.
+      } catch (Exception exc) {
+        Logging.Log (1, typeof (Serialization<T>), () => exc.Summary ());
         return default;
       }
     }
