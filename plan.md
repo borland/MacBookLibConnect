@@ -206,7 +206,7 @@ Fidelity of ported logic is verified by: (1) everything compiles (normal build +
 
 ## Section 3 — Task breakdown
 
-Rules for every task: work only in `/Users/orion/PersonalDev/MacBookLibConnect`; never modify `/Users/orion/PersonalDev/BookLibConnect` (read-only reference); keep original namespaces/file names in Core; each ported file gets a header comment `// Ported from <original path> — <deviations>`; finish by updating Section 4 of this file (tick the checkbox, rewrite "Current state / next step") and committing.
+Rules for every task: work only in `/Users/orion/PersonalDev/MacBookLibConnect`; never modify `/Users/orion/PersonalDev/BookLibConnect` (read-only reference); keep original namespaces/file names in Core; each ported file gets a header comment `// Ported from <original path> — <deviations>`; finish by updating Section 4 of this file (tick the checkbox, rewrite "Current state / next step") and committing. **Verify gate (supervisor, after every task):** once a task agent hands back, the supervisor launches a temporary **Verify** subagent (Task 17) that re-runs build + tests + Native-AOT publish and fixes any issues it finds before the next task launches — so every task starts from a green, AOT-clean baseline.
 
 **Task 1 — Scaffold the C# core solution.**
 Create `src/MacBookLibConnect.sln`, `src/global.json` (sdk version `11.0.100`, rollForward latestFeature), `src/Directory.Build.props` (net11.0 defaults, `LangVersion` latest, `Nullable` enable), and `src/Core/MacBookLibConnect.Core/MacBookLibConnect.Core.csproj` (class library, `TargetFramework=net11.0`, `AllowUnsafeBlocks` false initially) with the folder skeleton from Section 2.1 and one placeholder file per folder. Add `src/Core/MacBookLibConnect.Core.Tests/` xUnit project referencing Core (skip building tests content for now).
@@ -286,6 +286,13 @@ Remove any leftover Windows-only artifacts from the port (none expected if earli
 **Task 16 — Progress-tracker hygiene (standing; executed as the last step of EVERY task).**
 This is not optional bookkeeping: every task's final actions are (1) tick its Section 4 checkbox, (2) rewrite the "Current state / next step" note (include date, what was done, what's next, any new open questions discovered), (3) commit. If a task discovers a blocking ambiguity, it updates Section 5 instead of guessing and leaves the note pointing at the decision needed.
 
+**Task 17 — Per-task Verify gate (standing; launched by the SUPERVISOR after EVERY task agent hands back, before launching the next task).**
+After each task agent commits its work, the supervisor launches a small, temporary **Verify** subagent (one at a time, like all task agents) that runs the full verification gauntlet and **fixes any issues it finds** before handing back, so the next task always starts from a green, AOT-clean baseline:
+1. `dotnet build src/MacBookLibConnect.sln` → 0 errors (0 warnings is the bar; fix new warnings).
+2. `dotnet test src/Core/MacBookLibConnect.Core.Tests` → all tests pass.
+3. **Native AOT publish:** `dotnet publish src/Core/MacBookLibConnect.Core -c Release -r osx-arm64 -p:PublishAot=true` (toolchain confirmed present 2026-12-12: Apple clang 21.0.0 via Xcode 27.2 + `microsoft.dotnet.ilcompiler` / `runtime.osx-arm64.microsoft.dotnet.ilcompiler` cached). Must compile clean; fix AOT/trimming/IL2xxx/IL3xxx diagnostics it can fix locally (source-gen JSON contexts, drop `RegexOptions.Compiled`, trim-safe reflection, etc.).
+The Verify agent fixes code-level issues and commits them as its own checkpoint. It does **not** edit plan.md Section 4 or the state note (those belong to the task agent's finisher) — it reports results to the supervisor. It **escalates** to the supervisor any change that is architectural or reserved for a later task (e.g., decisions the plan assigns to Task 11) rather than forcing them. **Note:** enforcing AOT cleanliness per-task shifts that work left from Task 11; Task 11 still owns the publish script (`publish-macos.sh`), the C-ABI facade (`MblcApi.cs`), `mblc.h`, and the module map. If a task's code legitimately cannot AOT-publish yet because a planned later-task decision is pending, the Verify agent documents it in its report instead of blocking.
+
 ---
 
 ## Section 4 — Progress tracker
@@ -306,6 +313,7 @@ This is not optional bookkeeping: every task's final actions are (1) tick its Se
 - [ ] Task 14: SwiftUI feature screens
 - [ ] Task 15: Cleanup, docs, final verification
 - [ ] Task 16: Progress-tracker hygiene (standing rule — see Section 3; tick this only when all others are done)
+- [ ] Task 17: Per-task Verify gate (standing rule — see Section 3; supervisor runs this after every task; no single checkbox)
 
 ---
 
