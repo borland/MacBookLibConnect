@@ -13,9 +13,9 @@ If this file is missing the note, pick the first unticked task in Section 4.
 
 ## Current state / next step
 
-> **State:** Plan written 2026-12-12 from a full survey of the original codebase. No port code exists yet.
+> **State:** Plan written 2026-12-12 from a full survey of the original codebase; toolchain refreshed 2026-12-12 (Xcode 27.2 Build 27B52, Swift 6.4.2; macOS/.NET unchanged). Q1 decided by the user 2026-12-12: hand-rolled SQLite data access, strict Native AOT kept. No port code exists yet.
 > **Next step:** Task 1 (scaffold the C# core solution).
-> **Blocked on human decision?** Task 6 (database layer) depends on Open Question Q1 (EF Core vs. hand-rolled SQLite access). Everything before Task 6 can proceed without it.
+> **Blocked on human decision?** None. Q1 resolved; Q2–Q10 proceed with the plan's documented defaults unless the user objects (Section 5).
 
 ---
 
@@ -116,8 +116,8 @@ Built-in (no package) APIs with notes: `System.Web.HttpUtility` (`Profile.cs`, `
 ### 1.8 Toolchain status (verified on this machine, 2026-12-12)
 
 - `dotnet --list-sdks`: **8.0.420, 9.0.305, 10.0.404, 11.0.100** → .NET 11 SDK IS installed (at `/usr/local/share/dotnet`). Runtimes 11.0.0 present.
-- `swift --version`: Apple Swift **6.3.3** (swiftlang-6.3.3.1.3), target arm64-apple-macosx28.0.
-- `xcodebuild -version`: **Xcode 26.6** (Build 17F113).
+- `swift --version`: Apple Swift **6.4.2** (swiftlang-6.4.2.1.9), target arm64-apple-macosx27.2.0.
+- `xcodebuild -version`: **Xcode 27.2** (Build 27B52).
 - `sw_vers`: macOS **27.2.1** (26B131), arm64 (Apple Silicon).
 - NuGet cache (`~/.nuget/packages`) is populated but does NOT contain AAXClean/EF Core 9.0.21 — first build will restore from nuget.org (network required).
 
@@ -233,7 +233,7 @@ Port all of `src/TreeDecomposition.core/` (8 files, reflection over public prope
 *Touches:* `Core/TreeDecomposition/`, `Core/CommonUtil/`.
 *Acceptance:* build succeeds; `FileEx.Copy` copies a temp file correctly in a scratch check. Tracker updated.
 
-**Task 6 — Port BooksDatabase.core (BLOCKED ON Q1 — see Section 5; default approach below).**
+**Task 6 — Port BooksDatabase.core (Q1 RESOLVED 2026-12-12 — user approved the hand-rolled SQLite approach below; no longer blocked).**
 Default approach (requires human OK of Q1 before executing): port `Entities.cs`, `enums.cs`, `AudioQuality.cs`, `Extensions.cs` as POCOs/enums (keep namespaces `core.audiamus.booksdb` / `.ex`). Drop EF Core entirely. Implement a hand-rolled data-access layer `Core/BooksDatabase/Sqlite/` over `Microsoft.Data.Sqlite` (add package `Microsoft.Data.Sqlite` 9.x-or-newer compatible with net11) that: (a) creates the exact schema produced by the 5 EF migrations — extract DDL from `src/BooksDatabase.core/Migrations/2022*.cs` and `BookDbContextModelSnapshot.cs` (table names, columns, FKs, unique indexes as declared in `BooksDbContext.OnModelCreating`), including an `__EFMigrationsHistory`-compatible table so the schema matches the original DB file layout; (b) provides repository operations matching every EF call site in `BookLibrary.cs` (Include-equivalents become explicit joins/second queries; lazy loading is replaced by eager loading in the repository — `BookLibrary.cs` call sites must be adapted accordingly and the deviation documented); (c) keeps `BookDbContext.StartupAsync`-equivalent behavior: pending-migration detection (schema-version row), backup of previous DB file, VACUUM after migrate.
 *Touches:* `Core/BooksDatabase/`; Core csproj (add Microsoft.Data.Sqlite; remove any EF refs — there are none yet).
 *Acceptance:* build succeeds; scratch program creates the DB in a temp dir, inserts/queries a Book+Conversion+Chapter tree, and the generated SQL schema matches the migration DDL (eyeball diff recorded in the task's commit message). Tracker updated. **If Q1 is answered "keep EF Core", STOP and escalate — Native AOT and EF Core are mutually exclusive; the supervisor must renegotiate the architecture.**
@@ -269,7 +269,7 @@ Create tests in `src/Core/MacBookLibConnect.Core.Tests/` covering: `SymmetricEnc
 *Acceptance:* `dotnet test src/Core/MacBookLibConnect.Core.Tests` passes 100%. Tracker updated.
 
 **Task 13 — SwiftUI app scaffold + interop integration.**
-Create the Xcode project under `macos/` (SwiftUI, macOS deployment target 14.0 or higher per Xcode 26 defaults — record choice), module map + header wired as a Swift module `MBLC`, build-phase script invoking `src/Core/publish-macos.sh` and copying the dylib into the bundle, and a minimal `CoreBridge` Swift wrapper (event-callback → MainActor marshaling; `async/throws` wrappers; string ownership handled via a `MblcString` RAII type). App entry with a placeholder window and a "Core version / init" smoke button calling `mblc_init`.
+Create the Xcode project under `macos/` (SwiftUI, macOS deployment target — pick per current Xcode 27.2 defaults/support range; record choice), module map + header wired as a Swift module `MBLC`, build-phase script invoking `src/Core/publish-macos.sh` and copying the dylib into the bundle, and a minimal `CoreBridge` Swift wrapper (event-callback → MainActor marshaling; `async/throws` wrappers; string ownership handled via a `MblcString` RAII type). App entry with a placeholder window and a "Core version / init" smoke button calling `mblc_init`.
 *Touches:* `macos/` (new), `src/Core/publish-macos.sh` (if tweaks needed).
 *Acceptance:* `xcodebuild -project macos/MacBookLibConnect.xcodeproj -scheme MacBookLibConnect build` succeeds; app launches and the smoke button reports OK (verifiable via screenshot or log). Tracker updated.
 
@@ -295,7 +295,7 @@ This is not optional bookkeeping: every task's final actions are (1) tick its Se
 - [ ] Task 3: Port AuxLib.core (cross-platform subset)
 - [ ] Task 4: macOS platform services (SystemMgmt replacement)
 - [ ] Task 5: Port TreeDecomposition.core + CommonUtil.lib.core
-- [ ] Task 6: Port BooksDatabase.core (BLOCKED on Q1 — default: hand-rolled SQLite access)
+- [ ] Task 6: Port BooksDatabase.core (Q1 resolved: hand-rolled SQLite access)
 - [ ] Task 7: Port Connect.lib part 1 (glue/settings/HTTP)
 - [ ] Task 8: Port Connect.lib part 2 (auth/device-registration/config)
 - [ ] Task 9: Port Connect.lib part 3 (AudibleApi + AudibleClient)
@@ -311,7 +311,7 @@ This is not optional bookkeeping: every task's final actions are (1) tick its Se
 
 ## Section 5 — Risks and open questions
 
-**Q1 (BLOCKING for Task 6) — EF Core vs. Native AOT.** The original persists everything through EF Core 9 (`BooksDatabase.core`), including lazy-loading proxies via Castle.Core (`Microsoft.EntityFrameworkCore.Proxies`, `BookDbContextLazyLoad`, `InternalsVisibleTo("DynamicProxyGenAssembly2")`). EF Core is not compatible with Native AOT (runtime expression compilation / reflection-heavy model building), and Castle proxies are definitively incompatible. The decided architecture (Native AOT core) therefore cannot keep EF Core. **Default plan:** replace EF Core with a hand-rolled data-access layer over `Microsoft.Data.Sqlite` that reproduces the exact SQLite schema from the 5 EF migrations, adapting `BookLibrary.cs` call sites (eager loading replaces lazy loading). **Needs human approval** because it is the largest deviation from "port faithfully" — alternative is abandoning strict Native AOT (self-contained JIT build), which contradicts the decided architecture. Decision needed before Task 6.
+**Q1 — EF Core vs. Native AOT — RESOLVED 2026-12-12: user approved the default (hand-rolled SQLite data access; strict Native AOT kept).** The original persists everything through EF Core 9 (`BooksDatabase.core`), including lazy-loading proxies via Castle.Core (`Microsoft.EntityFrameworkCore.Proxies`, `BookDbContextLazyLoad`, `InternalsVisibleTo("DynamicProxyGenAssembly2")`). EF Core is not compatible with Native AOT (runtime expression compilation / reflection-heavy model building), and Castle proxies are definitively incompatible. The decided architecture (Native AOT core) therefore cannot keep EF Core. **Default plan:** replace EF Core with a hand-rolled data-access layer over `Microsoft.Data.Sqlite` that reproduces the exact SQLite schema from the 5 EF migrations, adapting `BookLibrary.cs` call sites (eager loading replaces lazy loading). **Resolution (2026-12-12):** the user approved the default — hand-rolled data access over `Microsoft.Data.Sqlite` reproducing the exact 5-migration schema, with `BookLibrary.cs` call sites adapted to eager loading. The alternative (abandoning strict Native AOT) was rejected. Task 6 is unblocked.
 
 **Q2 — macOS hardware ID for config encryption.** `AudibleClient.getConfigurationToken` derives the AES token for `Configuration.json` from `ROT13(username)` + WMI CPU ID + motherboard ID (`src/SystemMgmt.core/`, `src/Connect.lib.core/AudibleClient.cs:230-254`). WMI doesn't exist on macOS. Default plan: IOPlatformUUID (both components), which also means configs encrypted on a Windows machine can never be decrypted here (they're machine-bound anyway). Confirm or specify a different identifier.
 
