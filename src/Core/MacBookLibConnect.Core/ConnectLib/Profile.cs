@@ -241,6 +241,21 @@ namespace core.audiamus.connect {
   class Configuration {
     private static readonly string CONFIG_DIR = Path.Combine (ApplEnv.LocalApplDirectory, "config");
 
+    /// <summary>
+    /// True when Configuration.json exists on disk. The mblc facade uses this to tell a fresh
+    /// install ("no profiles yet" -> mblc_profiles_list reports an EMPTY list, MBLC_OK) apart
+    /// from a present-but-unreadable config (a genuine failure -> MBLC_ERR_OPERATION). File
+    /// existence is the only reliable signal: FileExtensions.ReadJsonFileAsync returns null for
+    /// BOTH a missing file and an unreadable/corrupt one, so the null profile list alone cannot
+    /// distinguish them (first-run graceful-handling fix, 2026-12-13).
+    /// </summary>
+    internal static bool ConfigFileExists {
+      get {
+        string filename = nameof (Configuration) + ".json";
+        return File.Exists (Path.Combine (CONFIG_DIR, filename));
+      }
+    }
+
     // Task 8 deviation (4): internal instead of the original's private — the source-gen
     // [JsonSerializable] attribute must be able to name this type (CS0122 otherwise).
     internal class SerializableConfig {

@@ -333,6 +333,15 @@ namespace MacBookLibConnect.Interop {
         IEnumerable<IProfileKeyEx> profiles =
           MblcMarshal.RunSync (() => MblcState.Client.GetProfilesAsync ());
         if (profiles is null) {
+          // A null profile list means the config could not be read. Distinguish a FRESH INSTALL
+          // (no Configuration.json yet — not a failure: report an empty list so the UI shows its
+          // "no profiles" state with no error banner) from a config that IS present but
+          // unreadable (a genuine failure). ReadJsonFileAsync returns null for both, so the only
+          // reliable signal is whether the file exists on disk.
+          if (!Configuration.ConfigFileExists) {
+            *outList = new MblcProfileList { count = 0, items = null };
+            return (int)MblcStatus.MBLC_OK;
+          }
           MblcMarshal.SetError ("could not read registered profiles");
           return (int)MblcStatus.MBLC_ERR_OPERATION;
         }

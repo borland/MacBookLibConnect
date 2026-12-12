@@ -410,6 +410,7 @@ final class CoreBridge: ObservableObject {
         try mblcCheck(mblc_login_complete($0), "mblc_login_complete")
       }
     }.value
+    await refreshStartupStatus()
   }
 
   // MARK: - Profiles
@@ -448,6 +449,7 @@ final class CoreBridge: ObservableObject {
       return outHandle
     }.value
     currentProfileHandle = handle
+    await refreshStartupStatus()
     return handle
   }
 
@@ -459,6 +461,32 @@ final class CoreBridge: ObservableObject {
       try mblcCheck(mblc_profile_remove(configId, region), "mblc_profile_remove")
     }.value
     currentProfileHandle = 0
+    await refreshStartupStatus()
+  }
+
+  /// Rebuilds the bootstrap status line's profile-state suffix from live profile state, so the
+  /// sidebar line never goes stale after sign-in / profile selection / removal. bootstrap()
+  /// captures a one-time snapshot ("... no profiles registered"); without this the line would
+  /// keep that text after the user signs in. Only refreshes while the line still shows the
+  /// bootstrap "core … initialized" form, so an in-flight or finished library-sync status
+  /// ("Initializing library …", "Library sync …") and "initialization failed" are preserved.
+  func refreshStartupStatus() async {
+    guard let version = coreVersion,
+          let current = startupStatus, current.hasPrefix ("core ") else { return }
+    var suffix: String
+    do {
+      let profiles = try await profiles()
+      if currentProfileHandle != 0 {
+        suffix = "; profile handle \(currentProfileHandle) active"
+      } else if profiles.isEmpty {
+        suffix = "; no profiles registered"
+      } else {
+        suffix = "; \(profiles.count) profile\(profiles.count == 1 ? "" : "s") registered"
+      }
+    } catch {
+      suffix = "; profile list unavailable (\(MblcCallError.describeStatus((error as? MblcCallError)?.status ?? -1)))"
+    }
+    startupStatus = "core \(version) initialized\(suffix)"
   }
 
   // MARK: - Library
@@ -667,9 +695,10 @@ final class CoreBridge: ObservableObject {
       startReceivingEvents()
 
       var line = "core \(version) initialized"
-      // Profile listing is best-effort here: a failed/empty profile read (e.g. no
-      // Configuration.json yet — the facade maps that to MBLC_ERR_OPERATION) must NOT
-      // mark initialization failed. The Profiles screen surfaces its own error banner.
+      // Profile listing is best-effort here: a genuine read failure (config present but
+      // unreadable -> MBLC_ERR_OPERATION) must NOT mark initialization failed; a fresh install
+      // (no Configuration.json) now returns an empty list (MBLC_OK) and renders as "no profiles".
+      // The Profiles screen surfaces its own error banner for a genuine failure.
       do {
         let profiles = try await profiles()
         if currentProfileHandle == 0, let first = profiles.first {

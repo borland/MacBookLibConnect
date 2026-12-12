@@ -36,12 +36,18 @@ enum AppScreen: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
   @ObservedObject private var bridge = CoreBridge.shared
-  @State private var selection: AppScreen = .profiles
+  // OPTIONAL selection + ForEach/.tag() — the canonical NavigationSplitView sidebar pattern.
+  // (The data-driven `List(allCases, selection: $nonOptional)` overload is @_disfavoredOverload
+  // and does not wire selection state in a split view: no row shows selected, clicks do nothing.)
+  @State private var selection: AppScreen? = .profiles
 
   var body: some View {
     NavigationSplitView {
-      List(AppScreen.allCases, selection: $selection) { screen in
-        Label(screen.rawValue, systemImage: screen.symbol)
+      List(selection: $selection) {
+        ForEach(AppScreen.allCases) { screen in
+          Label(screen.rawValue, systemImage: screen.symbol)
+            .tag(screen)
+        }
       }
       .navigationSplitViewColumnWidth(min: 170, ideal: 190)
       .safeAreaInset(edge: .bottom) {
@@ -80,7 +86,7 @@ struct ContentView: View {
 
   @ViewBuilder
   private var detailScreen: some View {
-    switch selection {
+    switch selection ?? .profiles {
     case .profiles: ProfilesView()
     case .library:  LibraryView()
     case .settings: SettingsView()
