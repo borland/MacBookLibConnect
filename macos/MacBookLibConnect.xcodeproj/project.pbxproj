@@ -115,7 +115,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "#!/usr/bin/env bash\n# Xcode pre-build phase (plan.md Task 13): build the Native-AOT core when needed and\n# embed BOTH native dylibs into the app bundle.\n#\n#   1. Publishes libMacBookLibConnect.Core.dylib via src/Core/publish-macos.sh when the\n#      artifact is missing or stale relative to the C# sources (set MBLC_FORCE_PUBLISH=1\n#      to force a re-publish). Incremental on purpose: the AOT publish is minutes-slow and\n#      the Swift app does not change the core — the supervisor's Verify gate re-runs the\n#      publish regardless.\n#   2. Copies libMacBookLibConnect.Core.dylib AND libe_sqlite3.dylib (SQLitePCLRaw — the\n#      core dlopen's it at runtime by bare name; the AOT dylib ships with NO LC_RPATH and\n#      e_sqlite3's own install name is a relative build path) into\n#      <app>.app/Contents/Frameworks.\n#   3. Adds an @loader_path LC_RPATH to the BUNDLE COPY of the core dylib (the publish\n#      folder original is NOT modified) so the runtime dlopen of libe_sqlite3.dylib\n#      resolves next to the core dylib; the app binary also carries\n#      @executable_path/../Frameworks rpaths (OTHER_LDFLAGS in project.yml).\n#   4. Ad-hoc-signs both embedded dylibs (best-effort; the app itself is unsigned for\n#      local builds — CODE_SIGNING_ALLOWED=NO).\n#\n# Fails loudly (non-zero exit) if the publish, the artifact checks, or the copy fail.\nset -euo pipefail\n\n# SRCROOT is set by Xcode to the directory containing the .xcodeproj (macos/).\nSRCROOT=\"${SRCROOT:-$(cd \"$(dirname \"${BASH_SOURCE[0]}\")/..\" && pwd)}\"\nREPO_ROOT=\"$(cd \"$SRCROOT/..\" && pwd)\"\n\nPUBLISH_DIR=\"$REPO_ROOT/src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish\"\nCORE_DYLIB=\"$PUBLISH_DIR/libMacBookLibConnect.Core.dylib\"\nSQLITE_DYLIB=\"$PUBLISH_DIR/libe_sqlite3.dylib\"\nCORE_SRC_DIR=\"$REPO_ROOT/src/Core/MacBookLibConnect.Core\"\n\n# --- 1. Publish the core when missing / stale / forced ---------------------------------\nneeds_publish=0\nif [[ ! -f \"$CORE_DYLIB\" ]]; then\n  echo \"==> core dylib missing — publishing\"\n  needs_publish=1\nelif [[ -n \"${MBLC_FORCE_PUBLISH:-}\" ]]; then\n  echo \"==> MBLC_FORCE_PUBLISH set — re-publishing\"\n  needs_publish=1\nelif [[ -n \"$(find \"$CORE_SRC_DIR\" -name '*.cs' -newer \"$CORE_DYLIB\" -print -quit 2>/dev/null)\" ]]; then\n  echo \"==> C# sources newer than the core dylib — re-publishing\"\n  needs_publish=1\nfi\n\nif [[ \"$needs_publish\" == \"1\" ]]; then\n  \"$REPO_ROOT/src/Core/publish-macos.sh\"\nfi\n\n# --- 2. Verify artifacts + AOT-root integrity (gate-integrity note, plan Section 3) -----\nfor artifact in \"$CORE_DYLIB\" \"$SQLITE_DYLIB\"; do\n  if [[ ! -f \"$artifact\" ]]; then\n    echo \"ERROR: expected artifact not found: $artifact\" >&2\n    exit 1\n  fi\ndone\n\nEXPORT_COUNT=\"$(nm -gU \"$CORE_DYLIB\" 2>/dev/null | grep -c '_mblc_' || true)\"\nif [[ \"$EXPORT_COUNT\" -lt 1 ]]; then\n  echo \"ERROR: core dylib exports no mblc_* symbols — the publish is a stripped baseline\" >&2\n  echo \"       (the [UnmanagedCallersOnly] EntryPoint roots must survive; see MblcApi.cs).\" >&2\n  exit 1\nfi\n\n# --- 3. Embed BOTH dylibs into the app bundle -------------------------------------------\nAPP_BUNDLE=\"$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME\"\nFRAMEWORKS_DIR=\"$APP_BUNDLE/Contents/Frameworks\"\nmkdir -p \"$FRAMEWORKS_DIR\"\ninstall -m 0755 \"$CORE_DYLIB\"   \"$FRAMEWORKS_DIR/libMacBookLibConnect.Core.dylib\"\ninstall -m 0755 \"$SQLITE_DYLIB\" \"$FRAMEWORKS_DIR/libe_sqlite3.dylib\"\n\n# The core dylib dlopen's libe_sqlite3.dylib at runtime by bare name (SQLitePCLRaw); the\n# AOT dylib has no LC_RPATH, so give the bundle copy an @loader_path rpath — the loader\n# then finds libe_sqlite3.dylib next to the core dylib in Contents/Frameworks. (The\n# publish-folder original is left untouched; the app binary's own rpaths cover the app\n# side of the same search.)\nEMBEDDED_CORE=\"$FRAMEWORKS_DIR/libMacBookLibConnect.Core.dylib\"\nif ! otool -l \"$EMBEDDED_CORE\" | grep -q 'LC_RPATH'; then\n  install_name_tool -add_rpath @loader_path \"$EMBEDDED_CORE\"\nfi\n\n# --- 4. Ad-hoc sign the embedded dylibs (best-effort) ------------------------------------\n# The app is unsigned for local builds (CODE_SIGNING_ALLOWED=NO); ad-hoc signatures keep\n# the dylibs loadable if signing is re-enabled later. Failure here must not break the\n# build, hence the `|| true` (the publish/copy steps above DO fail loudly).\ncodesign --sign - --force \"$FRAMEWORKS_DIR/libe_sqlite3.dylib\" >/dev/null 2>&1 || true\ncodesign --sign - --force \"$EMBEDDED_CORE\" >/dev/null 2>&1 || true\n\necho \"==> embedded: libMacBookLibConnect.Core.dylib ($EXPORT_COUNT mblc_* exports) + libe_sqlite3.dylib -> $FRAMEWORKS_DIR\"";
+			shellScript = "\"${SRCROOT}/Scripts/embed-core.sh\"";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -141,16 +141,12 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = MacBookLibConnect;
 				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
 					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish";
 				OTHER_LDFLAGS = (
 					"-lMacBookLibConnect.Core",
-					"-rpath",
-					"@executable_path/../Frameworks",
-					"-rpath",
-					"@loader_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.audiamus.macbooklibconnect;
 				PRODUCT_NAME = MacBookLibConnect;
@@ -225,16 +221,12 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = MacBookLibConnect;
 				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
 					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish";
 				OTHER_LDFLAGS = (
 					"-lMacBookLibConnect.Core",
-					"-rpath",
-					"@executable_path/../Frameworks",
-					"-rpath",
-					"@loader_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.audiamus.macbooklibconnect;
 				PRODUCT_NAME = MacBookLibConnect;

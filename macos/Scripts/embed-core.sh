@@ -44,7 +44,15 @@ elif [[ -n "$(find "$CORE_SRC_DIR" -name '*.cs' -newer "$CORE_DYLIB" -print -qui
 fi
 
 if [[ "$needs_publish" == "1" ]]; then
-  "$REPO_ROOT/src/Core/publish-macos.sh"
+  # Xcode exports TARGETNAME=<target name> into every Run-Script phase environment, and
+  # MSBuild imports environment variables as properties — TARGETNAME collides with the
+  # SDK's $(TargetName) property (normally defaulted to $(AssemblyName)), so the publish
+  # emits libMacBookLibConnect.dylib instead of libMacBookLibConnect.Core.dylib and the
+  # artifact check below fails (reproduced 2026-12-12 on a clean publish/ dir; verified
+  # empirically that TARGET_NAME, PRODUCT_NAME, PROJECT_NAME, EXECUTABLE_NAME,
+  # PRODUCT_MODULE_NAME and PROJECT do NOT collide). Unset it for the child publish only —
+  # publish-macos.sh itself is untouched and works standalone in a clean shell.
+  env -u TARGETNAME "$REPO_ROOT/src/Core/publish-macos.sh"
 fi
 
 # --- 2. Verify artifacts + AOT-root integrity (gate-integrity note, plan Section 3) -----

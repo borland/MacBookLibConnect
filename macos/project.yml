@@ -46,6 +46,12 @@ targets:
   MacBookLibConnect:
     type: application
     platform: macOS
+    # Generates the SHARED scheme `MacBookLibConnect` (xcshareddata/xcschemes/, committed)
+    # so the acceptance command's `-scheme MacBookLibConnect` does not rely on xcodebuild's
+    # implicit target-name resolution. `scheme: {}` = default scheme named after the target
+    # (verified with XcodeGen 2.49.1; the list form under a top-level `schemes:` key is a
+    # decode error — the dict form and this one both work).
+    scheme: {}
     sources:
       - path: MacBookLibConnect
     settings:
@@ -64,14 +70,30 @@ targets:
         LIBRARY_SEARCH_PATHS: $(SRCROOT)/../src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish
         OTHER_LDFLAGS:
           - -lMacBookLibConnect.Core
-          - -rpath
+        # rpaths go through the build setting, NOT `-rpath` in OTHER_LDFLAGS: Xcode 27's
+        # app toolchain already injects @executable_path/../Frameworks by default, so
+        # passing it again via OTHER_LDFLAGS made ld warn "duplicate -rpath ... ignored"
+        # (hit 2026-12-13). The setting REPLACES the default instead of duplicating it.
+        # (@loader_path/../Frameworks covers the Xcode 27 Debug debug-dylib split.)
+        LD_RUNPATH_SEARCH_PATHS:
           - "@executable_path/../Frameworks"
-          - -rpath
           - "@loader_path/../Frameworks"
     preBuildScripts:
       # Runs before Compile Sources: publishes the core if needed (invokes
       # src/Core/publish-macos.sh) and embeds BOTH libMacBookLibConnect.Core.dylib and
       # libe_sqlite3.dylib into the app bundle. Fails loudly on any problem.
+      #
+      # NOTE: the phase invokes Scripts/embed-core.sh BY PATH instead of XcodeGen's
+      # `path:` key — `path:` FREEZES A COPY of the script into the pbxproj at generation
+      # time (hit 2026-12-12: an embed-core.sh fix silently did not apply until the
+      # project was regenerated). The one-line reference keeps the committed script the
+      # single source of truth; the file is committed executable (git mode 100755).
+      # `script:` MUST be a plain string — XcodeGen 2.49.1 silently DROPS the phase when
+      # given a list (verified with a minimal spec). The shellScript text reaches /bin/sh
+      # RAW, so it needs SHELL variable syntax (${SRCROOT}) — Xcode build-settings syntax
+      # $(SRCROOT) would arrive as a command substitution and fail (hit 2026-12-13).
+      # XcodeGen passes both forms through generation verbatim. Re-run
+      # `xcodegen generate` only after changing project.yml itself.
       - name: Build + Embed MBLC core dylibs
-        path: Scripts/embed-core.sh
+        script: '"${SRCROOT}/Scripts/embed-core.sh"'
         basedOnDependencyAnalysis: false
