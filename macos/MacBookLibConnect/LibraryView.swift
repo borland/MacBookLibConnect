@@ -49,6 +49,10 @@ struct LibraryRow: Identifiable, Hashable {
 
 /// Loads the synced library through the facade: books_count + book_at per index, plus
 /// book_components per book when multiPart is on (the applicable-state inputs).
+/// @MainActor because it touches `CoreBridge.shared` (a @MainActor static) — same pattern
+/// as FormSupport.chooseDirectory; the bridge's blocking exports still run in Task.detached,
+/// so the UI thread is never blocked.
+@MainActor
 func loadLibraryRows(profileHandle: Int32, multiPart: Bool) async throws -> [LibraryRow] {
   let bridge = CoreBridge.shared
   let count = try await bridge.booksCount(profileHandle: profileHandle)
