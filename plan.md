@@ -13,8 +13,8 @@ If this file is missing the note, pick the first unticked task in Section 4.
 
 ## Current state / next step
 
-> **State:** Plan written 2026-12-12 from a full survey of the original codebase; toolchain refreshed 2026-12-12 (Xcode 27.2 Build 27B52, Swift 6.4.2; macOS/.NET unchanged). Q1 decided by the user 2026-12-12: hand-rolled SQLite data access, strict Native AOT kept. No port code exists yet.
-> **Next step:** Task 1 (scaffold the C# core solution).
+> **State:** Task 1 done 2026-12-12. C# core solution scaffolded: `src/MacBookLibConnect.sln`, `src/global.json` (SDK 11.0.100, rollForward latestFeature), `src/Directory.Build.props` (net11.0, LangVersion latest, Nullable enable), `src/Core/MacBookLibConnect.Core` (class library; Section 2.1 folder skeleton with one placeholder per folder, original namespaces kept), `src/Core/MacBookLibConnect.Core.Tests` (xUnit 2.9.3, references Core, one smoke test — `dotnet test` passes). `dotnet build src/MacBookLibConnect.sln` succeeded with 0 warnings/0 errors. `.gitignore` extended with `bin/`/`obj/`. No ported code exists yet. Note: the .NET 11 SDK defaults `dotnet new sln` to `.slnx`; the solution was created with `-f sln` per the plan.
+> **Next step:** Task 2 (port CommonTypes.lib.core + Audible.json.core; add `Core/Resources/FileExts.cs` constants).
 > **Blocked on human decision?** None. Q1 resolved; Q2–Q10 proceed with the plan's documented defaults unless the user objects (Section 5).
 
 ---
@@ -290,7 +290,7 @@ This is not optional bookkeeping: every task's final actions are (1) tick its Se
 
 ## Section 4 — Progress tracker
 
-- [ ] Task 1: Scaffold the C# core solution
+- [x] Task 1: Scaffold the C# core solution
 - [ ] Task 2: Port CommonTypes.lib.core + Audible.json.core
 - [ ] Task 3: Port AuxLib.core (cross-platform subset)
 - [ ] Task 4: macOS platform services (SystemMgmt replacement)

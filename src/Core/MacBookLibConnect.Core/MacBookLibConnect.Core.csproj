@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <RootNamespace>MacBookLibConnect</RootNamespace>
+    <!-- Native AOT compatibility is a design goal (plan.md Section 2.3);
+         PublishAot is enabled at publish time via src/Core/publish-macos.sh (Task 11). -->
+  </PropertyGroup>
+
+</Project>

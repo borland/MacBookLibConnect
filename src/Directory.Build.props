@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- Common defaults for all C# projects in this solution (see plan.md Section 2.1). -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
