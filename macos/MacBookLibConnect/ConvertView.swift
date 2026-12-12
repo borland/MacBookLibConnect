@@ -39,20 +39,28 @@ struct ConvertView: View {
   @State private var multiPart = false
   @State private var keepEncrypted = false
 
-  // Op state.
-  @State private var activeOpHandle: Int32 = 0
-  @State private var progressDone: Int32 = 0
-  @State private var progressTotal: Int32 = 0
-  @State private var progressPermille: Int32 = 0
-  @State private var itemStates: [String: Int32] = [:]   // ASIN -> EConversionState (live)
-  @State private var statusMessage: String?
+  // View-level error (settings-load / library-load / validation / start failures). Op errors
+  // (conversion failed / abort failed) live on the bridge as convertErrorMessage — see below.
   @State private var errorMessage: String?
-  @State private var starting = false
 
   // Settings snapshot for the Run gate.
   @State private var downloadDir: String?
   @State private var exportDir: String?
   @State private var exportToAax = false
+
+  // MARK: live op state — bridged from CoreBridge so it SURVIVES sidebar tab switches.
+  //
+  // The sidebar's `switch selection` recreates this view on every tab switch, so op progress held
+  // in view-local @State was destroyed when the user switched away mid-download and back (the
+  // conversion keeps running in the core, but the screen reset to "Idle"). The bridge owns the op
+  // state now (updated live from the event stream); these read-only aliases keep the body reading
+  // as before. run()/abort() drive the bridge's tracked start/cancel.
+  private var activeOpHandle: Int32 { bridge.activeConvertOpHandle }
+  private var progressDone: Int32 { bridge.convertProgressDone }
+  private var progressTotal: Int32 { bridge.convertProgressTotal }
+  private var progressPermille: Int32 { bridge.convertProgressPermille }
+  private var itemStates: [String: Int32] { bridge.convertItemStates }
+  private var statusMessage: String? { bridge.convertStatusMessage }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -69,6 +77,14 @@ struct ConvertView: View {
           .foregroundStyle(.red)
           .textSelection(.enabled)
       }
+      // Op errors (conversion failed / abort failed) are owned by the bridge so they survive tab
+      // switches too — surfaced here alongside view-level errors.
+      if let opError = bridge.convertErrorMessage {
+        Text(opError)
+          .font(.callout)
+          .foregroundStyle(.red)
+          .textSelection(.enabled)
+      }
 
       selectionTable
         .frame(minHeight: 240)
@@ -76,18 +92,24 @@ struct ConvertView: View {
       optionsAndRun
       progressPane
 
+      // Bounded, scrollable diagnostic pane. The body VStack does not scroll, so an unbounded
+      // event list here would push the table / Run button out of view when expanded ("takes up the
+      // entire screen"). A fixed height + internal ScrollView keeps it a small, inspectable log.
       DisclosureGroup("Core events (last \(min(bridge.recentEvents.count, 20)))") {
         if bridge.recentEvents.isEmpty {
           Text("No events yet.").foregroundStyle(.tertiary)
         } else {
-          VStack(alignment: .leading, spacing: 2) {
-            ForEach(bridge.recentEvents.suffix(20).reversed()) { event in
-              Text(event.summary)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
+          ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+              ForEach(bridge.recentEvents.suffix(20).reversed()) { event in
+                Text(event.summary)
+                  .font(.system(.caption, design: .monospaced))
+                  .foregroundStyle(.secondary)
+              }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
           }
-          .frame(maxWidth: .infinity, alignment: .leading)
+          .frame(height: 140)
           .padding(.top, 4)
         }
       }
@@ -99,9 +121,8 @@ struct ConvertView: View {
     .onChange(of: bridge.currentProfileHandle) { _, _ in
       Task { @MainActor in await reload() }
     }
-    .onChange(of: bridge.recentEvents.count) { _, _ in
-      applyEvents()
-    }
+    // No recentEvents.count -> applyEvents trigger needed: the bridge folds op events into its
+    // @Published state live (applyOpEvent), and this view re-renders off @ObservedObject bridge.
   }
 
   // MARK: - Selection table (ConvertDGVControl mirror)
@@ -301,74 +322,26 @@ struct ConvertView: View {
       errorMessage = "Selected books have no ASIN — cannot convert."
       return
     }
-    starting = true
     errorMessage = nil
-    statusMessage = nil
-    itemStates = [:]
-    progressDone = 0
-    progressTotal = 0
-    progressPermille = 0
     do {
-      let handle = try await bridge.startConvert(profileHandle: bridge.currentProfileHandle,
-                                                 asins: asins, quality: quality,
-                                                 multiPart: multiPart,
-                                                 keepEncrypted: keepEncrypted)
-      activeOpHandle = handle
-      starting = false
-      statusMessage = "Running ..."
-      // Op lifecycle: the events drive the UI; this background poll settles the final
-      // status (operationCompleted events carry the same terminal status).
-      Task { @MainActor in
-        do {
-          let status = try await bridge.waitForOperation(handle)
-          if activeOpHandle == handle {
-            activeOpHandle = 0
-            statusMessage = "Finished: \(MblcCallError.describeStatus(status))"
-            await reload()
-          }
-        } catch {
-          if activeOpHandle == handle {
-            activeOpHandle = 0
-            statusMessage = nil
-            errorMessage = "Conversion failed — \(error)"
-          }
-        }
-      }
+      // The bridge tracks the op (activeConvertOpHandle + aggregate progress + per-ASIN states +
+      // status) and runs the completion task itself, so progress survives tab switches. The core's
+      // events update the bridge state live (appendEvent -> applyOpEvent); this view only observes
+      // via the aliases above. No view-local reload on completion — the live itemStates overlay the
+      // table's State column, and the screen reloads on appear / profile change anyway.
+      try await bridge.startConvertTracked(profileHandle: bridge.currentProfileHandle,
+                                           asins: asins, quality: quality,
+                                           multiPart: multiPart, keepEncrypted: keepEncrypted)
     } catch {
-      starting = false
       errorMessage = "Could not start conversion — \(error)"
     }
   }
 
   private func abort() async {
     guard activeOpHandle != 0 else { return }
-    do {
-      try await bridge.cancelConvert(opHandle: activeOpHandle)
-      statusMessage = "Abort requested ..."
-    } catch {
-      errorMessage = "Abort failed — \(error)"
-    }
-  }
-
-  /// Applies live events for the ACTIVE op: aggregate progress counters + per-ASIN state
-  /// icons (stateChanged message = ASIN; itemId = conversion DB Id — the ASIN is the
-  /// stable key on the exposed surface).
-  private func applyEvents() {
-    guard activeOpHandle != 0 else { return }
-    for event in bridge.recentEvents where event.opHandle == activeOpHandle {
-      switch event.kind {
-      case EventKind.progress:
-        progressDone = event.progressDone
-        progressTotal = event.progressTotal
-        progressPermille = event.progressPermille
-      case EventKind.stateChanged:
-        if let asin = event.message, !asin.isEmpty {
-          itemStates[asin] = event.state
-        }
-      default:
-        break
-      }
-    }
+    // The bridge cancels + sets convertStatusMessage ("Abort requested ...") / convertErrorMessage;
+    // the cancellation settles through the completion task in startConvertTracked.
+    await bridge.abortConvert()
   }
 }
 

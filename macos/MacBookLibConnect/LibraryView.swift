@@ -94,8 +94,6 @@ struct LibraryView: View {
   @State private var selectedRowIDs = Set<Int32>()
   @State private var loadNote: String?
   @State private var errorMessage: String?
-  @State private var statusMessage: String?
-  @State private var syncing = false
   @State private var resyncPrompt = false
   @State private var coverImage: NSImage?
 
@@ -105,6 +103,12 @@ struct LibraryView: View {
   @State private var hideUnavailable = false
   @State private var autoUpdateLibrary = true
   @State private var initialSorting: Int32 = 0
+
+  // Live sync state — bridged from CoreBridge so a sync in flight SURVIVES sidebar tab switches
+  // (view-local @State would be destroyed when the user switches away and back). The bridge owns
+  // activeSyncOpHandle + syncStatusMessage; these read-only aliases keep the body reading as before.
+  private var syncing: Bool { bridge.activeSyncOpHandle != 0 }
+  private var statusMessage: String? { bridge.syncStatusMessage }
 
   var body: some View {
     HSplitView {
@@ -123,6 +127,16 @@ struct LibraryView: View {
     }
     .onChange(of: bridge.currentProfileHandle) { _, _ in
       Task { @MainActor in await reload() }
+    }
+    .onChange(of: bridge.activeSyncOpHandle) { oldValue, newValue in
+      // A tracked library sync just finished (its handle cleared) — refresh the settings snapshot
+      // + rows so the grid reflects whatever the sync added/removed.
+      if oldValue != 0, newValue == 0 {
+        Task { @MainActor in
+          await loadSettingsSnapshot()
+          await reload()
+        }
+      }
     }
     .onChange(of: bridge.recentEvents.count) { _, _ in
       applyStateEvents()
@@ -389,22 +403,15 @@ struct LibraryView: View {
       errorMessage = "No profile selected — open the Profiles screen first."
       return
     }
-    syncing = true
-    // The original sets the AppStarting cursor for GetLibraryAsync + DownloadCoverImagesAsync;
-    // the facade bundles both into mblc_library_sync (background op).
-    statusMessage = resync ? "Full library resynchronization ..." : "Adding new books ..."
+    // The bridge tracks the sync (activeSyncOpHandle + syncStatusMessage) so progress survives tab
+    // switches; its completion task settles the terminal status. The screen reloads when the op
+    // handle clears (the onChange below). The original sets the AppStarting cursor for
+    // GetLibraryAsync + DownloadCoverImagesAsync; the facade bundles both into mblc_library_sync.
     do {
-      let handle = try await bridge.startLibrarySync(profileHandle: bridge.currentProfileHandle,
-                                                     resync: resync)
-      let status = try await bridge.waitForOperation(handle)
-      statusMessage = "Library sync finished: \(MblcCallError.describeStatus(status))"
-      await loadSettingsSnapshot()
-      await reload()
+      try await bridge.startSyncTracked(profileHandle: bridge.currentProfileHandle, resync: resync)
     } catch {
-      statusMessage = nil
       errorMessage = "Library sync failed — \(error)"
     }
-    syncing = false
   }
 
   /// BookLibDGVControl.UpdateConversionStateFromOther mirror: apply live stateChanged

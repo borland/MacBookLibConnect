@@ -266,6 +266,31 @@ final class CoreBridge: ObservableObject {
   /// MBLC_ERR_NOT_FOUND (re-select).
   @Published private(set) var currentProfileHandle: Int32 = 0
 
+  // MARK: live operation state (bridge-level, NOT view-local)
+  //
+  // The sidebar's `switch selection` RECREATES each detail view on every tab switch, so any
+  // op progress held in a screen's @State is destroyed when the user switches away and back
+  // (an in-flight download would silently reset to "Idle" even though the core keeps working).
+  // These @Published properties live on the singleton bridge — which outlives every view — so
+  // progress survives tab switches. appendEvent updates them live from the core's event stream;
+  // the screens just observe.
+
+  /// Active convert (download/decrypt/convert) op handle, 0 = none. Drives the Convert screen's
+  /// progress pane + the Run/Abort gate.
+  @Published private(set) var activeConvertOpHandle: Int32 = 0
+  @Published private(set) var convertProgressDone: Int32 = 0
+  @Published private(set) var convertProgressTotal: Int32 = 0
+  @Published private(set) var convertProgressPermille: Int32 = 0
+  /// ASIN -> live EConversionState ordinal for the active op's items (stateChanged events).
+  @Published private(set) var convertItemStates: [String: Int32] = [:]
+  @Published private(set) var convertStatusMessage: String?
+  @Published private(set) var convertErrorMessage: String?
+
+  /// Active library-sync op handle, 0 = none (the Library screen's Resync). Same rationale as
+  /// the convert state above — a sync in flight must survive tab switches.
+  @Published private(set) var activeSyncOpHandle: Int32 = 0
+  @Published private(set) var syncStatusMessage: String?
+
   private var eventCallbackRegistered = false
 
   // MARK: - Event callback plumbing
@@ -306,6 +331,27 @@ final class CoreBridge: ObservableObject {
     recentEvents.append(snapshot)
     if recentEvents.count > 200 {
       recentEvents.removeFirst(recentEvents.count - 200)
+    }
+    applyOpEvent(snapshot)
+  }
+
+  /// Folds an event into the live convert-op state (aggregate progress + per-ASIN state icons),
+  /// filtered to the ACTIVE op handle. Runs on the main actor (appendEvent is reached only via
+  /// the main-actor hop in handleEventOnWorkerThread), so the @Published writes are safe and the
+  /// Convert screen re-renders whether or not it is the visible tab.
+  private func applyOpEvent(_ event: MblcEventSnapshot) {
+    guard activeConvertOpHandle != 0, event.opHandle == activeConvertOpHandle else { return }
+    switch event.kind {
+    case EventKind.progress:
+      convertProgressDone = event.progressDone
+      convertProgressTotal = event.progressTotal
+      convertProgressPermille = event.progressPermille
+    case EventKind.stateChanged:
+      if let asin = event.message, !asin.isEmpty {
+        convertItemStates[asin] = event.state
+      }
+    default:
+      break
     }
   }
 
@@ -437,6 +483,35 @@ final class CoreBridge: ObservableObject {
     }.value
   }
 
+  // MARK: - Last-used profile persistence (UserDefaults)
+  //
+  // The core persists the selected profile too (mblc_profile_select writes
+  // DownloadSettings.Profile), but as a (region, accountAlias) key the facade does not expose
+  // as (configId, region) — so bootstrap cannot restore it from the core alone. The app is the
+  // only selector, so remembering the last (configId, region) it selected here faithfully
+  // mirrors "the profile the user used last". bootstrap() restores it on launch (verifying it
+  // still exists, else falling back to the first); selectProfile records it; removeProfile
+  // clears it when the removed profile is the remembered one.
+
+  private static let lastProfileDefaultsKey = "mblc.lastSelectedProfile"
+
+  private func rememberLastProfile(configId: Int32, region: Int32) {
+    UserDefaults.standard.set([configId, region], forKey: Self.lastProfileDefaultsKey)
+  }
+
+  /// The last (configId, region) the app selected, or nil when never selected / cleared.
+  private func rememberedLastProfile() -> (configId: Int32, region: Int32)? {
+    guard let pair = UserDefaults.standard.array(forKey: Self.lastProfileDefaultsKey) as? [Int],
+          pair.count == 2 else { return nil }
+    return (configId: Int32(clamping: pair[0]), region: Int32(clamping: pair[1]))
+  }
+
+  private func clearRememberedProfileIfMatches(configId: Int32, region: Int32) {
+    guard let last = rememberedLastProfile(),
+          last.configId == configId, last.region == region else { return }
+    UserDefaults.standard.removeObject(forKey: Self.lastProfileDefaultsKey)
+  }
+
   /// Selects a profile by (configId, region) identity (mirrors ManageProfilesForm).
   /// BLOCKING → detached. Returns the NEW profile handle; previous handles go stale
   /// (mblc.h). Note: a non-OK mblc_last_error alongside MBLC_OK means the selection
@@ -449,6 +524,7 @@ final class CoreBridge: ObservableObject {
       return outHandle
     }.value
     currentProfileHandle = handle
+    rememberLastProfile(configId: configId, region: region)
     await refreshStartupStatus()
     return handle
   }
@@ -461,6 +537,7 @@ final class CoreBridge: ObservableObject {
       try mblcCheck(mblc_profile_remove(configId, region), "mblc_profile_remove")
     }.value
     currentProfileHandle = 0
+    clearRememberedProfileIfMatches(configId: configId, region: region)
     await refreshStartupStatus()
   }
 
@@ -503,6 +580,31 @@ final class CoreBridge: ObservableObject {
       throw MblcCallError(operation: "mblc_library_sync", status: status,
                           detail: mblcLastErrorDetail())
     }.value
+  }
+
+  /// Starts a library sync AND tracks it at the bridge level (activeSyncOpHandle +
+  /// syncStatusMessage) so the Library screen's progress survives tab switches. The completion
+  /// task settles the terminal status + clears the handle; the screen reloads on the change.
+  @discardableResult
+  func startSyncTracked(profileHandle: Int32, resync: Bool) async throws -> Int32 {
+    let handle = try await startLibrarySync(profileHandle: profileHandle, resync: resync)
+    activeSyncOpHandle = handle
+    syncStatusMessage = resync ? "Full library resynchronization ..." : "Adding new books ..."
+    Task { @MainActor in
+      do {
+        let status = try await waitForOperation(handle)
+        if activeSyncOpHandle == handle {
+          activeSyncOpHandle = 0
+          syncStatusMessage = "Library sync finished: \(MblcCallError.describeStatus(status))"
+        }
+      } catch {
+        if activeSyncOpHandle == handle {
+          activeSyncOpHandle = 0
+          syncStatusMessage = "Library sync failed — \(error)"
+        }
+      }
+    }
+    return handle
   }
 
   /// Number of books in the already-synced library (synchronous in the core).
@@ -609,6 +711,53 @@ final class CoreBridge: ObservableObject {
     }.value
   }
 
+  /// Starts a conversion AND tracks it at the bridge level (activeConvertOpHandle + progress +
+  /// per-item states + status) so the Convert screen's progress survives tab switches. The
+  /// completion task settles the terminal status + clears the handle. This is what the Run
+  /// button calls; the raw startConvert above stays the low-level primitive.
+  @discardableResult
+  func startConvertTracked(profileHandle: Int32, asins: [String], quality: Int32,
+                           multiPart: Bool, keepEncrypted: Bool) async throws -> Int32 {
+    let handle = try await startConvert(profileHandle: profileHandle, asins: asins,
+                                        quality: quality, multiPart: multiPart,
+                                        keepEncrypted: keepEncrypted)
+    activeConvertOpHandle = handle
+    convertProgressDone = 0
+    convertProgressTotal = 0
+    convertProgressPermille = 0
+    convertItemStates = [:]
+    convertStatusMessage = "Running ..."
+    convertErrorMessage = nil
+    Task { @MainActor in
+      do {
+        let status = try await waitForOperation(handle)
+        if activeConvertOpHandle == handle {
+          activeConvertOpHandle = 0
+          convertStatusMessage = "Finished: \(MblcCallError.describeStatus(status))"
+        }
+      } catch {
+        if activeConvertOpHandle == handle {
+          activeConvertOpHandle = 0
+          convertStatusMessage = nil
+          convertErrorMessage = "Conversion failed — \(error)"
+        }
+      }
+    }
+    return handle
+  }
+
+  /// Aborts the active convert op (the Convert screen's Abort button). The cancellation settles
+  /// via the completion task in startConvertTracked (terminal status MBLC_ERR_CANCELLED).
+  func abortConvert() async {
+    guard activeConvertOpHandle != 0 else { return }
+    do {
+      try await cancelConvert(opHandle: activeConvertOpHandle)
+      convertStatusMessage = "Abort requested ..."
+    } catch {
+      convertErrorMessage = "Abort failed — \(error)"
+    }
+  }
+
   /// Polls an op's status: returns MBLC_RUNNING (-1000) while live, or the terminal
   /// status (MBLC_OK / MBLC_ERR_CANCELLED / MBLC_ERR_*). Unknown/stale handle (retention
   /// expired — 256 ops) = MBLC_ERR_NOT_FOUND.
@@ -673,11 +822,14 @@ final class CoreBridge: ObservableObject {
   /// inside the core), mblc_version, event-callback registration, then profile selection.
   ///
   /// DOCUMENTED DEVIATION: the original restores the PERSISTED profile selection
-  /// (ConfigFromFileAsync(UserSettings.DownloadSettings.Profile)). The facade does not
-  /// expose DownloadSettings.Profile and mblc_init does not auto-select (profiles_list's
-  /// `current` flag is runtime-only), so we auto-select the FIRST registered profile —
-  /// the closest mirror on the exposed surface. Selecting explicitly on the Profiles
-  /// screen persists the choice (mblc_profile_select writes DownloadSettings.Profile).
+  /// (ConfigFromFileAsync(UserSettings.DownloadSettings.Profile)). The facade does not expose
+  /// DownloadSettings.Profile as (configId, region) and mblc_init does not auto-select
+  /// (profiles_list's `current` flag is runtime-only), so we restore the LAST-USED profile the
+  /// app selected — remembered in UserDefaults by selectProfile (see "Last-used profile
+  /// persistence") — falling back to the first registered profile on a fresh install or when
+  /// the remembered one was removed. This mirrors the original's restore-last-selection on the
+  /// exposed surface. Explicitly selecting on the Profiles screen still persists the choice in
+  /// the core too (mblc_profile_select writes DownloadSettings.Profile).
   ///
   /// Then mirrors MainForm.initLibraryAsync: with AUTO_UPDATE_LIBRARY on (the core's
   /// default), kick a background library sync (GetLibraryAsync(false) + cover images —
@@ -701,9 +853,23 @@ final class CoreBridge: ObservableObject {
       // The Profiles screen surfaces its own error banner for a genuine failure.
       do {
         let profiles = try await profiles()
-        if currentProfileHandle == 0, let first = profiles.first {
-          _ = try await selectProfile(configId: Int32(clamping: first.id), region: first.region)
-          line += "; profile \"\(first.accountName ?? "?")\" (\(RegionCatalog.shortName(first.region))) auto-selected"
+        if currentProfileHandle == 0, !profiles.isEmpty {
+          // Auto-select the LAST-USED profile (remembered across launches via UserDefaults);
+          // fall back to the first registered profile when nothing was remembered or the
+          // remembered one no longer exists (e.g. it was removed). selectProfile re-records the
+          // choice, so a first-run "auto-select first" becomes the restored profile next launch.
+          let last = rememberedLastProfile()
+          let target: MblcProfile
+          if let last,
+             let match = profiles.first(where: {
+               Int32($0.id) == last.configId && $0.region == last.region
+             }) {
+            target = match
+          } else {
+            target = profiles[0]
+          }
+          _ = try await selectProfile(configId: Int32(clamping: target.id), region: target.region)
+          line += "; profile \"\(target.accountName ?? "?")\" (\(RegionCatalog.shortName(target.region))) auto-selected"
         } else {
           line += profiles.isEmpty
             ? "; no profiles registered"
