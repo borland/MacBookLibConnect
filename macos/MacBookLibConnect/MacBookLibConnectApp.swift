@@ -2,9 +2,22 @@
 // counterpart (the original entry is WinForms Program.cs / MainForm; see plan Section 2.2).
 
 import SwiftUI
+import AppKit
+
+/// App-level delegate. The SwiftUI `WindowGroup` scene otherwise follows the default macOS
+/// behavior of keeping the process alive after the last window closes (the app-icon stays in the
+/// Dock with no window). This is a single-window utility app, so closing the window should quit —
+/// `applicationShouldTerminateAfterLastWindowClosed` returning true restores that expectation.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  func applicationShouldTerminateAfterLastWindowClosed (_ sender: NSApplication) -> Bool {
+    true
+  }
+}
 
 @main
 struct MacBookLibConnectApp: App {
+
+  @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
   init() {
     // Headless verification hook (Task 13): with MBLC_SMOKE=1 in the environment, run the

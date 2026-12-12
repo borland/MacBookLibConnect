@@ -278,6 +278,10 @@ final class CoreBridge: ObservableObject {
   /// Active convert (download/decrypt/convert) op handle, 0 = none. Drives the Convert screen's
   /// progress pane + the Run/Abort gate.
   @Published private(set) var activeConvertOpHandle: Int32 = 0
+  /// How many items (ASINs) the active op was STARTED with. The progress display reads THIS — not
+  /// the live table selection, which is view-local and lost when the screen is recreated (tab
+  /// switch), so the count can never read "0 items" mid-run.
+  @Published private(set) var convertItemCount: Int = 0
   @Published private(set) var convertProgressDone: Int32 = 0
   @Published private(set) var convertProgressTotal: Int32 = 0
   @Published private(set) var convertProgressPermille: Int32 = 0
@@ -722,6 +726,7 @@ final class CoreBridge: ObservableObject {
                                         quality: quality, multiPart: multiPart,
                                         keepEncrypted: keepEncrypted)
     activeConvertOpHandle = handle
+    convertItemCount = asins.count
     convertProgressDone = 0
     convertProgressTotal = 0
     convertProgressPermille = 0

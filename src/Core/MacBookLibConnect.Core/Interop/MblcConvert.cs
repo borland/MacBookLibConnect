@@ -152,8 +152,14 @@ namespace MacBookLibConnect.Interop {
           _done = 0;
           _permille = 0;
         }
-        if (value.IncItem is int incItem)
+        if (value.IncItem is int incItem) {
           _done += incItem;
+          // Per-item reset: progressPermille tracks the CURRENT item's steps (download +
+          // decrypt), mirroring the original GUI's per-item download bar (ProgressProcessor2
+          // reset its bar on IncItem). Without this a multi-item batch saturated the single
+          // accumulator at 1000 after the first item's download and the bar never moved again.
+          _permille = 0;
+        }
         if (value.IncStepsPerCent is int cent)
           _permille += cent * 10;
         if (value.IncStepsPerMille is int mille)

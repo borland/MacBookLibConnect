@@ -264,9 +264,13 @@ struct ConvertView: View {
       if activeOpHandle != 0 {
         VStack(alignment: .leading, spacing: 6) {
           ProgressView(value: min(Double(progressPermille), 1000) / 1000.0) {
-            Text("Converting \(selectedRowIDs.count) item(s) — \(progressPermille / 10).%")
+            // convertItemCount is captured at Run time (bridge) — NOT selectedRowIDs.count, which
+            // is view-local selection lost on tab switches (would read "0 items" mid-run).
+            // progressPermille is the CURRENT item's progress (the core resets it when the next
+            // item starts), so the bar refills per item instead of pinning at 100%.
+            Text("Converting \(bridge.convertItemCount) item(s) — \(progressPermille / 10).% of current item")
           }
-          Text("op handle \(activeOpHandle): \(progressDone)/\(progressTotal) units")
+          Text("op handle \(activeOpHandle): \(progressDone)/\(progressTotal) items started")
             .font(.caption)
             .foregroundStyle(.secondary)
         }

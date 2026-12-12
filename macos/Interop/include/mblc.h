@@ -98,11 +98,12 @@ typedef enum MblcEventKind {
   MBLC_EVENT_STATE_CHANGED      = 0, /* conversion state change; itemId = conversion
                                       * DB Id, state = EConversionState ordinal,
                                       * message = the ASIN (free with mblc_string_free) */
-  MBLC_EVENT_PROGRESS           = 1, /* aggregate convert progress: progressTotal = batch
-                                      * item count, progressDone = cumulative completed
-                                      * items, progressPermille = cumulative step progress
-                                      * 0..1000 (the core's ProgressMessage carries only
-                                      * deltas — the facade accumulates aggregates)       */
+  MBLC_EVENT_PROGRESS           = 1, /* convert progress: progressTotal = batch item count,
+                                      * progressDone = items started so far,
+                                      * progressPermille = CURRENT item's step progress
+                                      * 0..1000, reset when the next item starts (the core's
+                                      * ProgressMessage carries only deltas — the facade
+                                      * accumulates)                                       */
   MBLC_EVENT_LOG                = 2, /* formatted log line (level filter applied);
                                       * message = the line (free with mblc_string_free)  */
   MBLC_EVENT_OPERATION_COMPLETED = 3 /* op reached terminal state: opHandle = the op,
