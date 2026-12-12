@@ -7,16 +7,28 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		03CA55057545A25DC0E3EB8E /* ConvertView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A2C511B56BC60FBA1921DA /* ConvertView.swift */; };
+		3EF55D389CEB0FF7B7520B21 /* FormSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C03E3C16038CAD53C6989FA /* FormSupport.swift */; };
 		468DC973E81E271F7B462D8C /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383D71701FACF3E523BD583B /* ContentView.swift */; };
 		4C1E17FA16853F732CA3A8A3 /* MacBookLibConnectApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 258FF7C23464430FBC9CB823 /* MacBookLibConnectApp.swift */; };
+		70967E66BDA3E1A23FFAD67A /* ConversionStateIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192AC78D5004938B869108A8 /* ConversionStateIcon.swift */; };
+		951A3204B1F381B53D42AA35 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 830F2A67CC4D6546310215BF /* SettingsView.swift */; };
 		B2507BA7DBB96AE05699767E /* CoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53B81E3D4FDFBD4E7FBFD12A /* CoreBridge.swift */; };
+		C5E1ADA60B3EFC6E4F7B5E66 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFF6D554F8FF6A9EBA5FE6AA /* LibraryView.swift */; };
+		E9A4E472927B16D878E55849 /* ProfilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 188BF1B4E23EE56AA7DC3356 /* ProfilesView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		188BF1B4E23EE56AA7DC3356 /* ProfilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfilesView.swift; sourceTree = "<group>"; };
+		192AC78D5004938B869108A8 /* ConversionStateIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversionStateIcon.swift; sourceTree = "<group>"; };
 		258FF7C23464430FBC9CB823 /* MacBookLibConnectApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacBookLibConnectApp.swift; sourceTree = "<group>"; };
 		383D71701FACF3E523BD583B /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		53B81E3D4FDFBD4E7FBFD12A /* CoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridge.swift; sourceTree = "<group>"; };
+		5C03E3C16038CAD53C6989FA /* FormSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormSupport.swift; sourceTree = "<group>"; };
+		830F2A67CC4D6546310215BF /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		B2A2C511B56BC60FBA1921DA /* ConvertView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvertView.swift; sourceTree = "<group>"; };
 		BDBE038DA71298A93942C0AB /* MacBookLibConnect.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacBookLibConnect.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CFF6D554F8FF6A9EBA5FE6AA /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -40,8 +52,14 @@
 			isa = PBXGroup;
 			children = (
 				383D71701FACF3E523BD583B /* ContentView.swift */,
+				192AC78D5004938B869108A8 /* ConversionStateIcon.swift */,
+				B2A2C511B56BC60FBA1921DA /* ConvertView.swift */,
 				53B81E3D4FDFBD4E7FBFD12A /* CoreBridge.swift */,
+				5C03E3C16038CAD53C6989FA /* FormSupport.swift */,
+				CFF6D554F8FF6A9EBA5FE6AA /* LibraryView.swift */,
 				258FF7C23464430FBC9CB823 /* MacBookLibConnectApp.swift */,
+				188BF1B4E23EE56AA7DC3356 /* ProfilesView.swift */,
+				830F2A67CC4D6546310215BF /* SettingsView.swift */,
 			);
 			path = MacBookLibConnect;
 			sourceTree = "<group>";
@@ -125,8 +143,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				468DC973E81E271F7B462D8C /* ContentView.swift in Sources */,
+				70967E66BDA3E1A23FFAD67A /* ConversionStateIcon.swift in Sources */,
+				03CA55057545A25DC0E3EB8E /* ConvertView.swift in Sources */,
 				B2507BA7DBB96AE05699767E /* CoreBridge.swift in Sources */,
+				3EF55D389CEB0FF7B7520B21 /* FormSupport.swift in Sources */,
+				C5E1ADA60B3EFC6E4F7B5E66 /* LibraryView.swift in Sources */,
 				4C1E17FA16853F732CA3A8A3 /* MacBookLibConnectApp.swift in Sources */,
+				E9A4E472927B16D878E55849 /* ProfilesView.swift in Sources */,
+				951A3204B1F381B53D42AA35 /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

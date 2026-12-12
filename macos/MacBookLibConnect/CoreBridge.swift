@@ -142,7 +142,9 @@ final class MblcString {
 /// enums with negative values (MblcStatus → Int32 rawValue). The MblcEvent.kind FIELD is
 /// int32_t (Int32), so event kinds are compared through these Int32 constants — which stay
 /// in sync with the header via the imported globals.
-private enum EventKind {
+/// INTERNAL (was private at Task 13): Task 14's screens filter `recentEvents` with these
+/// constants (Library/Convert apply stateChanged + progress events). Swift-side-only change.
+enum EventKind {
   static let stateChanged: Int32 = Int32(MBLC_EVENT_STATE_CHANGED.rawValue)
   static let progress: Int32 = Int32(MBLC_EVENT_PROGRESS.rawValue)
   static let log: Int32 = Int32(MBLC_EVENT_LOG.rawValue)
@@ -606,7 +608,9 @@ final class CoreBridge: ObservableObject {
 
   /// The app data directory (plan Q3 as corrected in Task 3):
   /// ~/Library/Application Support/audiamus/MacBookLibConnect
-  static var dataDirectory: String {
+  /// nonisolated (Task 14): pure path computation — FormSupport's cover-image lookup reads
+  /// it from non-main-actor helper functions.
+  nonisolated static var dataDirectory: String {
     FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Library/Application Support/audiamus/MacBookLibConnect",
                               isDirectory: true)
@@ -628,5 +632,153 @@ final class CoreBridge: ObservableObject {
       smokeResult = "FAILED — \(error)"
     }
     return smokeResult ?? "FAILED — unknown"
+  }
+
+  // MARK: - Task 14 bootstrap / screen smoke (Swift-side additions; no Core change)
+
+  /// Progress text for the wait-form-equivalent startup overlay + sidebar footer
+  /// (original WaitForm labels: MsgInitDB / MsgInitLib).
+  @Published private(set) var startupStatus: String?
+
+  /// App-startup bootstrap (mirrors the original MainForm OnShown → init() sequence):
+  /// mblc_init (settings load + DB schema startup + AudibleClient construction happen
+  /// inside the core), mblc_version, event-callback registration, then profile selection.
+  ///
+  /// DOCUMENTED DEVIATION: the original restores the PERSISTED profile selection
+  /// (ConfigFromFileAsync(UserSettings.DownloadSettings.Profile)). The facade does not
+  /// expose DownloadSettings.Profile and mblc_init does not auto-select (profiles_list's
+  /// `current` flag is runtime-only), so we auto-select the FIRST registered profile —
+  /// the closest mirror on the exposed surface. Selecting explicitly on the Profiles
+  /// screen persists the choice (mblc_profile_select writes DownloadSettings.Profile).
+  ///
+  /// Then mirrors MainForm.initLibraryAsync: with AUTO_UPDATE_LIBRARY on (the core's
+  /// default), kick a background library sync (GetLibraryAsync(false) + cover images —
+  /// mblc_library_sync) once a profile handle exists. Error-tolerant by design: with no
+  /// Audible credentials the op completes with an error status, which is SURFACED in
+  /// startupStatus, never thrown into the UI.
+  @discardableResult
+  func bootstrap() async -> String {
+    do {
+      try FileManager.default.createDirectory(atPath: Self.dataDirectory,
+                                              withIntermediateDirectories: true)
+      try await initialize(dataDir: Self.dataDirectory, logLevel: 1)
+      let version = try await version()
+      coreVersion = version
+      startReceivingEvents()
+
+      var line = "core \(version) initialized"
+      // Profile listing is best-effort here: a failed/empty profile read (e.g. no
+      // Configuration.json yet — the facade maps that to MBLC_ERR_OPERATION) must NOT
+      // mark initialization failed. The Profiles screen surfaces its own error banner.
+      do {
+        let profiles = try await profiles()
+        if currentProfileHandle == 0, let first = profiles.first {
+          _ = try await selectProfile(configId: Int32(clamping: first.id), region: first.region)
+          line += "; profile \"\(first.accountName ?? "?")\" (\(RegionCatalog.shortName(first.region))) auto-selected"
+        } else {
+          line += profiles.isEmpty
+            ? "; no profiles registered"
+            : "; profile handle \(currentProfileHandle) active"
+        }
+      } catch {
+        line += "; profile list unavailable (\(MblcCallError.describeStatus((error as? MblcCallError)?.status ?? -1)))"
+      }
+      startupStatus = line
+
+      Task { @MainActor in
+        do {
+          let autoUpdate = try await getSettingInt(MBLC_SETTING_AUTO_UPDATE_LIBRARY)
+          guard autoUpdate != 0, currentProfileHandle != 0 else { return }
+          startupStatus = "Initializing library ..."
+          let handle = try await startLibrarySync(profileHandle: currentProfileHandle,
+                                                  resync: false)
+          let status = try await waitForOperation(handle)
+          startupStatus = "Library sync finished: \(MblcCallError.describeStatus(status))"
+        } catch {
+          startupStatus = "Library sync failed — \(error)"
+        }
+      }
+      return line
+    } catch {
+      startupStatus = "initialization failed — \(error)"
+      return startupStatus ?? "initialization failed"
+    }
+  }
+
+  /// Headless empty-state exercise of the four Task 14 screens' data paths — the
+  /// MBLC_SMOKE=1 launch hook (MacBookLibConnectApp) prints one line per screen. Every
+  /// core call's ERROR path is part of what is verified (no credentials => empty core),
+  /// so nothing throws: each line states what the screen renders for that outcome.
+  func runScreenSmokeTest() async -> [String] {
+    var lines: [String] = []
+    if !isInitialized {
+      _ = await bootstrap()
+    }
+
+    // (a) Profiles screen — profiles() + login gates.
+    do {
+      let profiles = try await profiles()
+      if profiles.isEmpty {
+        lines.append("profiles screen: empty — placeholder + login form (region picker, Sign in, paste-URL Complete)")
+      } else {
+        let names = profiles.map {
+          "\($0.accountName ?? "?")/\(RegionCatalog.shortName($0.region))\($0.isCurrent ? "*" : "")"
+        }.joined(separator: ", ")
+        lines.append("profiles screen: \(profiles.count) profile(s) — \(names)")
+      }
+    } catch {
+      lines.append("profiles screen: profiles() failed (\(error)) — error banner, no crash")
+    }
+
+    // (b) Library screen — booksCount with the active (or absent) profile handle.
+    do {
+      let count = try await booksCount(profileHandle: currentProfileHandle)
+      lines.append(count == 0
+        ? "library screen: 0 books — empty-table placeholder + Resync button"
+        : "library screen: \(count) book(s) — table rows with EConversionState icons")
+    } catch {
+      lines.append("library screen: booksCount -> \(error) — placeholder + hint, no crash "
+        + "(expected with no profile handle / stale handle)")
+    }
+
+    // (c) Settings screen — every key the screen binds to.
+    do {
+      let intKeys: [(MblcSettingsKey, String)] = [
+        (MBLC_SETTING_AUTO_REFRESH, "autoRefresh"),
+        (MBLC_SETTING_AUTO_UPDATE_LIBRARY, "autoUpdateLibrary"),
+        (MBLC_SETTING_AUTO_OPEN_DOWNLOAD_DIALOG, "autoOpenDownload"),
+        (MBLC_SETTING_MULTI_PART_DOWNLOAD, "multiPart"),
+        (MBLC_SETTING_KEEP_ENCRYPTED_FILES, "keepEncrypted"),
+        (MBLC_SETTING_INCLUDE_ADULT_PRODUCTS, "adult"),
+        (MBLC_SETTING_HIDE_UNAVAILABLE_PRODUCTS, "hideUnavailable"),
+        (MBLC_SETTING_INITIAL_SORTING, "initialSorting"),
+        (MBLC_SETTING_DOWNLOAD_QUALITY, "quality"),
+        (MBLC_SETTING_EXPORT_TO_AAX, "exportToAax"),
+      ]
+      var values: [String] = []
+      for (key, name) in intKeys {
+        values.append("\(name)=\(try await getSettingInt(key))")
+      }
+      let downloadDir = try await getSettingString(MBLC_SETTING_DOWNLOAD_DIR)
+      let exportDir = try await getSettingString(MBLC_SETTING_EXPORT_DIR)
+      lines.append("settings screen: loaded \(intKeys.count) int + 2 string keys "
+        + "(downloadDir=\(downloadDir ?? "not set"), exportDir=\(exportDir ?? "not set")); "
+        + values.joined(separator: " "))
+    } catch {
+      lines.append("settings screen: settings read failed (\(error)) — placeholder, no crash")
+    }
+
+    // (d) Convert screen — the Run gate inputs + idle op state.
+    do {
+      let downloadDir = try await getSettingString(MBLC_SETTING_DOWNLOAD_DIR)
+      let exportToAax = try await getSettingInt(MBLC_SETTING_EXPORT_TO_AAX)
+      lines.append("convert screen: idle — Run gated on selection + profile handle "
+        + "(\(currentProfileHandle)) + downloadDir (\(downloadDir ?? "not set")) "
+        + "+ exportToAax=\(exportToAax); no op handle active")
+    } catch {
+      lines.append("convert screen: gate read failed (\(error)) — disabled Run, no crash")
+    }
+
+    return lines
   }
 }

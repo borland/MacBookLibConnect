@@ -15,6 +15,12 @@ struct MacBookLibConnectApp: App {
       Task { @MainActor in
         let result = await CoreBridge.shared.runSmokeTest()
         print("MBLC_SMOKE: \(result)")
+        // Task 14: headless per-screen empty-state smoke (what each of the four feature
+        // screens renders / calls with the credential-free core). Printed BEFORE the
+        // window is interacted with; no GUI input required.
+        for line in await CoreBridge.shared.runScreenSmokeTest() {
+          print("MBLC_SMOKE_SCREEN: \(line)")
+        }
         fflush(stdout) // stdout is fully buffered when redirected — flush for the log hook
       }
     }
