@@ -1,0 +1,77 @@
+# XcodeGen project spec for the MacBookLibConnect macOS SwiftUI app (plan.md Task 13,
+# 2026-12-12). The generated MacBookLibConnect.xcodeproj IS committed (so a bare
+# `xcodebuild -project macos/MacBookLibConnect.xcodeproj -scheme MacBookLibConnect build`
+# works out of the box); this spec is the source of truth — regenerate with:
+#
+#   xcodegen generate --spec macos/project.yml   (from the repo root, or `cd macos && xcodegen generate`)
+#
+# Approach choice (documented per the Task 13 brief): XcodeGen 2.49.1 installed via
+# Homebrew — a generated project from a YAML spec is cleaner and less error-prone than a
+# hand-written project.pbxproj, and it validates directly with `xcodebuild build`.
+#
+# DECISIONS RECORDED HERE (Task 13):
+# - Deployment target: macOS 15.0 — a modern SwiftUI baseline well within the support
+#   range of Xcode 27.2 / macOS SDK 27.2 (the SDK supports deployment targets far older;
+#   15.0 keeps current SwiftUI APIs available without chasing the 27.x edge).
+# - Signing: CODE_SIGNING_ALLOWED = NO — local development builds are UNSIGNED (the Task 13
+#   acceptance bar is a local build; re-enable signing + a Developer ID when distributing).
+#   The embed build phase still ad-hoc-signs the embedded dylibs so they stay loadable if
+#   signing is re-enabled later.
+# - MBLC module wiring: SWIFT_INCLUDE_PATHS points clang's module importer at macos/Interop,
+#   where module.modulemap declares `module MBLC { header "include/mblc.h" export * }` —
+#   Swift then resolves `import MBLC` (verified compiling at Task 13).
+# - Linking: the published core dylib is linked with -lMacBookLibConnect.Core (the assembly
+#   name keeps its dot — the plain -l form maps lib + MacBookLibConnect.Core + .dylib; the
+#   -l:name exact form is NOT supported by Xcode 27's linker). The app @rpath-resolves the
+#   dylib (and libe_sqlite3.dylib, which the core dlopen's at runtime) out of
+#   Contents/Frameworks, where the pre-build script copies BOTH dylibs.
+
+name: MacBookLibConnect
+
+options:
+  bundleIdPrefix: com.audiamus
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    SWIFT_VERSION: "5.0" # Swift 5 language mode (avoids Swift 6 strict-concurrency errors in
+                         # the C-callback trampoline; revisit for Task 14 if desired)
+    CODE_SIGNING_ALLOWED: "NO" # local dev builds unsigned — see header
+    ENABLE_HARDENED_RUNTIME: "NO"
+
+targets:
+  MacBookLibConnect:
+    type: application
+    platform: macOS
+    sources:
+      - path: MacBookLibConnect
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.audiamus.macbooklibconnect
+        PRODUCT_NAME: MacBookLibConnect
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_CFBundleDisplayName: MacBookLibConnect
+        # --- MBLC C module (macos/Interop/module.modulemap) -----------------------------
+        # Clang discovers the module map on the header search path, so `import MBLC`
+        # resolves from the app's Swift sources.
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Interop
+        # --- Link the published Native-AOT core dylib ------------------------------------
+        # publish-macos.sh output dir; copied into Contents/Frameworks by the pre-build
+        # phase (Scripts/embed-core.sh) and @rpath-resolved from there at runtime.
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish
+        OTHER_LDFLAGS:
+          - -lMacBookLibConnect.Core
+          - -rpath
+          - "@executable_path/../Frameworks"
+          - -rpath
+          - "@loader_path/../Frameworks"
+    preBuildScripts:
+      # Runs before Compile Sources: publishes the core if needed (invokes
+      # src/Core/publish-macos.sh) and embeds BOTH libMacBookLibConnect.Core.dylib and
+      # libe_sqlite3.dylib into the app bundle. Fails loudly on any problem.
+      - name: Build + Embed MBLC core dylibs
+        path: Scripts/embed-core.sh
+        basedOnDependencyAnalysis: false

@@ -1,0 +1,632 @@
+// CoreBridge.swift — plan.md Task 13 (2026-12-12): the thin Swift wrapper around the MBLC
+// C-ABI surface (macos/Interop/include/mblc.h, module MBLC). New file — no original
+// counterpart; the flows it will mirror in Task 14 are the original WinForms UI's
+// (NewProfileForm login, ManageProfilesForm select/remove, BookLibForm resync, MainForm
+// convert — read-only reference repo).
+//
+// DESIGN (correctness points carried over from the Task 11 contract):
+// - EVENT CALLBACK: mblc_set_event_callback takes a plain C function pointer that fires
+//   SYNCHRONOUSLY on core WORKER THREADS (serialized; must not block). The trampoline
+//   below is a NON-CAPTURING closure so Swift converts it to a raw Cdecl function pointer —
+//   there is NO managed delegate and NO @convention(block) anywhere near the boundary (the
+//   core is Native AOT; a managed delegate would be UB). The trampoline copies the event
+//   into an immutable MblcEventSnapshot (the MblcEvent struct + its message string are only
+//   valid DURING the callback), frees the core-allocated message via mblc_string_free, and
+//   hops to the main actor (Task { @MainActor in ... }) before touching SwiftUI state.
+// - STRING OWNERSHIP: core-allocated UTF-8 strings (NativeMemory.Alloc — NOT libc malloc)
+//   are wrapped in MblcString, an RAII owner that releases the EXACT returned pointer via
+//   mblc_string_free on deinit. NEVER call free() on them (mixing allocators is UB).
+//   List results (profiles/books) are the exception: mblc_profile_list_free /
+//   mblc_book_list_free free the array AND every string inside it wholesale — list-item
+//   strings are COPIED to Swift values first and never wrapped (that would double-free).
+//   Caller-side strings (dataDir, pastedUrl, asins) are BORROWED for the call duration.
+// - BOOLS are int32 on both sides (0/non-zero) — mapped with != 0 / ? 1 : 0.
+// - STATUS: every call returns int32 (0 = MBLC_OK, negative = error); non-OK throws
+//   MblcCallError surfacing mblc_last_error(). "Start" functions return a POSITIVE op
+//   handle on success or a negative status — wrapped as async with waitForOperation
+//   polling (mblc_op_status; MBLC_RUNNING = -1000 while live).
+// - THREADING: the BLOCKING exports (mblc_init, mblc_login_complete, mblc_profiles_list,
+//   mblc_profile_select, mblc_profile_remove — up to 120 s bridges) run inside
+//   Task.detached so they never execute on the main actor (mblc.h: "CALL THEM FROM A
+//   BACKGROUND QUEUE, never from a UI/main thread"). Light synchronous exports
+//   (mblc_op_status, mblc_books_count, mblc_book_at) also run detached for uniformity.
+//
+// TASK 14 NOTE: the API surface below (profiles/login/library/convert/settings + the event
+// stream via recentEvents) is what the feature screens build on. Add screens by calling
+// these async methods from @MainActor views; drive per-item progress from
+// MblcEventSnapshot (kind = progress/stateChanged/operationCompleted).
+
+import Foundation
+import MBLC
+
+// MARK: - Error surfacing
+
+/// Thrown when an mblc_* call returns a non-OK status (or fails its NULL-result contract),
+/// carrying the operation name, the raw status code, and mblc_last_error() detail.
+struct MblcCallError: Error, CustomStringConvertible {
+  let operation: String
+  let status: Int32
+  let detail: String
+
+  var description: String {
+    "\(operation): \(MblcCallError.describeStatus(status)) — \(detail)"
+  }
+
+  /// Builds an error for a call whose failure mode is "NULL result + mblc_last_error detail"
+  /// (mblc_version / mblc_login_begin). Reads the detail NOW (the next export clears it).
+  static func nullResult(_ operation: String) -> MblcCallError {
+    MblcCallError(operation: operation,
+                  status: MBLC_ERR_INTERNAL.rawValue,
+                  detail: mblcLastErrorDetail())
+  }
+
+  /// Human-readable name for a status code (mirrors mblc.h enum MblcStatus; the imported
+  /// C enum cases are globals of type MblcStatus — compared via .rawValue, Int32).
+  static func describeStatus(_ status: Int32) -> String {
+    switch status {
+    case MBLC_OK.rawValue:                 return "MBLC_OK"
+    case MBLC_ERR_NOT_INITIALIZED.rawValue: return "MBLC_ERR_NOT_INITIALIZED"
+    case MBLC_ERR_INVALID_ARG.rawValue:    return "MBLC_ERR_INVALID_ARG"
+    case MBLC_ERR_NOT_FOUND.rawValue:      return "MBLC_ERR_NOT_FOUND"
+    case MBLC_ERR_IO.rawValue:             return "MBLC_ERR_IO"
+    case MBLC_ERR_NETWORK.rawValue:        return "MBLC_ERR_NETWORK"
+    case MBLC_ERR_AUTH.rawValue:           return "MBLC_ERR_AUTH"
+    case MBLC_ERR_OPERATION.rawValue:      return "MBLC_ERR_OPERATION"
+    case MBLC_ERR_BUSY.rawValue:           return "MBLC_ERR_BUSY"
+    case MBLC_ERR_TIMEOUT.rawValue:        return "MBLC_ERR_TIMEOUT"
+    case MBLC_ERR_CANCELLED.rawValue:      return "MBLC_ERR_CANCELLED"
+    case MBLC_ERR_INTERNAL.rawValue:       return "MBLC_ERR_INTERNAL"
+    case MBLC_RUNNING.rawValue:            return "MBLC_RUNNING"
+    default:                               return "status \(status)"
+    }
+  }
+}
+
+/// Reads mblc_last_error() (core-allocated → MblcString RAII → mblc_string_free) for an
+/// error detail. NULL when the core set none.
+func mblcLastErrorDetail() -> String {
+  guard let raw = mblc_last_error() else { return "no detail from mblc_last_error()" }
+  return MblcString(taking: raw).value ?? "<unprintable>"
+}
+
+/// Throws MblcCallError unless `status == MBLC_OK`. (Void-returning: every call site
+/// discards the status on success and reads the out-params instead.)
+func mblcCheck(_ status: Int32, _ operation: String) throws {
+  guard status == MBLC_OK.rawValue else {
+    throw MblcCallError(operation: operation, status: status, detail: mblcLastErrorDetail())
+  }
+}
+
+// MARK: - String ownership (RAII)
+
+/// RAII owner of a core-allocated UTF-8 string returned by the mblc_* C API:
+/// mblc_version, mblc_last_error, mblc_login_begin, mblc_settings_get_string, the
+/// standalone string fields of an MblcBookDesc from mblc_book_at, and MblcEvent.message.
+///
+/// OWNERSHIP CONTRACT (mblc.h "STRING OWNERSHIP"): these pointers come from the .NET
+/// runtime native allocator (NativeMemory.Alloc) — deliberately NOT libc malloc. This
+/// wrapper releases the pointer EXCLUSIVELY via mblc_string_free, passing the exact pointer
+/// the core returned, when it is deallocated. NEVER call free() (or any libc allocator) on
+/// such a pointer — mixing allocators is UB.
+///
+/// NOT for list-item strings: MblcProfileList / MblcBookList items are freed wholesale by
+/// mblc_profile_list_free / mblc_book_list_free (which free every string inside); wrapping
+/// those in MblcString would double-free. Copy their values and let the list-free release
+/// them (see profiles() / bookComponents() below).
+final class MblcString {
+  private let pointer: UnsafeMutablePointer<CChar>?
+
+  /// Takes ownership of a core-allocated string pointer (NULL = no value — e.g. an unset
+  /// settings string). Freed via mblc_string_free on deinit.
+  init(taking pointer: UnsafeMutablePointer<CChar>?) {
+    self.pointer = pointer
+  }
+
+  deinit {
+    if let pointer {
+      mblc_string_free(pointer)
+    }
+  }
+
+  /// The UTF-8 contents as a Swift String, or nil when the core returned NULL.
+  var value: String? {
+    pointer.map { String(cString: $0) }
+  }
+}
+
+// MARK: - Events
+
+/// MblcEventKind values as Int32. NOTE: the imported C enums' rawValue types differ —
+/// clang picks an UNSIGNED underlying type for enums whose values are all non-negative
+/// (MblcEventKind 0..3, MblcSettingsKey 0..12 → UInt32 rawValue) but a SIGNED one for
+/// enums with negative values (MblcStatus → Int32 rawValue). The MblcEvent.kind FIELD is
+/// int32_t (Int32), so event kinds are compared through these Int32 constants — which stay
+/// in sync with the header via the imported globals.
+private enum EventKind {
+  static let stateChanged: Int32 = Int32(MBLC_EVENT_STATE_CHANGED.rawValue)
+  static let progress: Int32 = Int32(MBLC_EVENT_PROGRESS.rawValue)
+  static let log: Int32 = Int32(MBLC_EVENT_LOG.rawValue)
+  static let operationCompleted: Int32 = Int32(MBLC_EVENT_OPERATION_COMPLETED.rawValue)
+}
+
+/// Immutable snapshot of one MblcEvent, copied on the core's worker thread inside the C
+/// callback. The MblcEvent struct pointer and its `message` string are valid ONLY during
+/// the callback (mblc.h), so the snapshot copies every field; the core-allocated message is
+/// then released via mblc_string_free (never free()).
+struct MblcEventSnapshot: Identifiable {
+  let id = UUID()
+  let kind: Int32          // MblcEventKind
+  let status: Int32        // MblcStatus (meaningful for operationCompleted only)
+  let opHandle: Int32
+  let profileHandle: Int32
+  let itemId: Int32        // conversion DB Id (stateChanged)
+  let state: Int32         // EConversionState ordinal (stateChanged); -1 otherwise
+  let progressTotal: Int32
+  let progressDone: Int32
+  let progressPermille: Int32
+  let message: String?
+
+  init(_ evt: UnsafePointer<MblcEvent>) {
+    kind = evt.pointee.kind
+    status = evt.pointee.status
+    opHandle = evt.pointee.opHandle
+    profileHandle = evt.pointee.profileHandle
+    itemId = evt.pointee.itemId
+    state = evt.pointee.state
+    progressTotal = evt.pointee.progressTotal
+    progressDone = evt.pointee.progressDone
+    progressPermille = evt.pointee.progressPermille
+    if let message = evt.pointee.message {
+      self.message = String(cString: message)
+      // Core-allocated — mblc_string_free ONLY (never free()).
+      mblc_string_free(evt.pointee.message)
+    } else {
+      self.message = nil
+    }
+  }
+
+  var kindName: String {
+    switch kind {
+    case EventKind.stateChanged:       return "stateChanged"
+    case EventKind.progress:            return "progress"
+    case EventKind.log:                 return "log"
+    case EventKind.operationCompleted:  return "operationCompleted"
+    default:                           return "event(\(kind))"
+    }
+  }
+
+  /// One-line UI rendering of the event.
+  var summary: String {
+    switch kind {
+    case EventKind.stateChanged:
+      return "state #\(itemId) -> \(state)\(message.map { " (\($0))" } ?? "")"
+    case EventKind.progress:
+      return "progress \(progressDone)/\(progressTotal) (\(progressPermille/10).%)"
+    case EventKind.operationCompleted:
+      return "op \(opHandle): \(MblcCallError.describeStatus(status))\(message.map { " — \($0)" } ?? "")"
+    default:
+      return message ?? kindName
+    }
+  }
+}
+
+// MARK: - Descriptors
+
+/// One registered Audible profile (mirrors MblcProfileDesc; the raw AccountId is
+/// deliberately not exposed by the core — selection works on (id, region) alone).
+struct MblcProfile: Identifiable, Hashable {
+  let id: UInt32        // configuration profile Id
+  let region: Int32     // ERegion ordinal (0 = de, 1 = us, 2 = uk, ...)
+  let accountName: String?
+  let deviceName: String?
+  let isCurrent: Bool   // int32 bool from the core (0/1)
+}
+
+/// One library book row (mirrors MblcBookDesc). deleted stays tri-state (1/0/-1 =
+/// deleted/not/unknown); sizeBytes/runtimeSeconds are -1 when unknown.
+struct MblcBook: Identifiable, Hashable {
+  var id: Int32 { dbId }
+  let dbId: Int32
+  let conversionId: Int32   // -1 when absent
+  let asin: String?
+  let title: String?
+  let author: String?
+  let narrator: String?
+  let state: Int32          // EConversionState ordinal (unknown when no conversion)
+  let sizeBytes: Int64
+  let runtimeSeconds: Int32
+  let partNumber: Int32     // 0 for book-level rows
+  let isComponent: Bool
+  let deleted: Int32        // tri-state
+}
+
+// MARK: - CoreBridge
+
+/// The app's bridge to the MBLC core: a @MainActor ObservableObject wrapping the
+/// synchronous C-ABI surface in async/throws Swift APIs. SwiftUI state is only ever
+/// touched on the main actor; blocking C calls run detached (see file header).
+@MainActor
+final class CoreBridge: ObservableObject {
+
+  /// Process-wide singleton (the C event callback holds an unretained pointer to it).
+  static let shared = CoreBridge()
+
+  // MARK: published state (Task 14 screens build on these)
+
+  @Published private(set) var isInitialized = false
+  @Published private(set) var coreVersion: String?
+  @Published private(set) var smokeResult: String?
+  /// Bounded log (most recent 200) of core events — the worker-thread callback marshaled
+  /// to the main actor. Task 14 drives per-item progress / state changes from this stream.
+  @Published private(set) var recentEvents: [MblcEventSnapshot] = []
+  /// The currently selected profile handle (0 = none). Handles go stale when another
+  /// profile is selected or the current one is removed (mblc.h) — stale use returns
+  /// MBLC_ERR_NOT_FOUND (re-select).
+  @Published private(set) var currentProfileHandle: Int32 = 0
+
+  private var eventCallbackRegistered = false
+
+  // MARK: - Event callback plumbing
+
+  /// Registers the core event callback (idempotent; re-registration replaces the previous
+  /// callback — mblc.h). The core holds the userData pointer for the process lifetime, so
+  /// `self` (the singleton) is passed unretained.
+  func startReceivingEvents() {
+    guard !eventCallbackRegistered else { return }
+    mblc_set_event_callback(
+      CoreBridge.eventTrampoline,
+      Unmanaged.passUnretained(self).toOpaque())
+    eventCallbackRegistered = true
+  }
+
+  /// The C-convention trampoline handed to mblc_set_event_callback. MUST be non-capturing
+  /// so Swift converts it to a plain Cdecl function pointer (the core expects a raw
+  /// `delegate* unmanaged[Cdecl]`; a managed delegate / @convention(block) would be UB
+  /// across the AOT boundary). Runs synchronously on a core worker thread and MUST NOT
+  /// block (mblc.h): it only copies the event and dispatches to the main actor.
+  private nonisolated static let eventTrampoline: MblcEventCallback = { evt, userData in
+    guard let evt, let userData else { return }
+    let bridge = Unmanaged<CoreBridge>.fromOpaque(userData).takeUnretainedValue()
+    bridge.handleEventOnWorkerThread(evt)
+  }
+
+  /// Worker-thread side of the trampoline: copy the (callback-scoped) event into an
+  /// immutable snapshot — releasing the core-allocated message via mblc_string_free —
+  /// then hop to the main actor.
+  nonisolated private func handleEventOnWorkerThread(_ evt: UnsafePointer<MblcEvent>) {
+    let snapshot = MblcEventSnapshot(evt)
+    Task { @MainActor in
+      self.appendEvent(snapshot)
+    }
+  }
+
+  private func appendEvent(_ snapshot: MblcEventSnapshot) {
+    recentEvents.append(snapshot)
+    if recentEvents.count > 200 {
+      recentEvents.removeFirst(recentEvents.count - 200)
+    }
+  }
+
+  // MARK: - init / version
+
+  /// One-time core setup (idempotent in the core — first call wins). dataDir redirects the
+  /// BOOK DATABASE location only; the other directories stay at the ApplEnv defaults under
+  /// ~/Library/Application Support/audiamus/MacBookLibConnect (plan Q3 as corrected in
+  /// Task 3). BLOCKING (DB startup) → runs detached, never on the main actor.
+  func initialize(dataDir: String, logLevel: Int32 = 1) async throws {
+    try await Task.detached(priority: .utility) {
+      try dataDir.withCString { ptr in
+        try mblcCheck(mblc_init(ptr, logLevel), "mblc_init")
+      }
+    }.value
+    isInitialized = true
+  }
+
+  /// Core version string (e.g. "MacBookLibConnect.Core 0.14.1"). Core-allocated →
+  /// MblcString RAII (mblc_string_free).
+  func version() async throws -> String {
+    try await Task.detached {
+      let owned = MblcString(taking: mblc_version())
+      guard let value = owned.value else {
+        throw MblcCallError.nullResult("mblc_version")
+      }
+      return value
+    }.value
+  }
+
+  // MARK: - Settings
+
+  /// Reads an int-valued setting (bool toggles, INITIAL_SORTING, DOWNLOAD_QUALITY,
+  /// EXPORT_TO_AAX tri-state). Keys: the imported MblcSettingsKey globals
+  /// (MBLC_SETTING_DOWNLOAD_DIR, ...).
+  func getSettingInt(_ key: MblcSettingsKey) async throws -> Int32 {
+    try await Task.detached {
+      var out: Int32 = 0
+      try mblcCheck(mblc_settings_get_int(key, &out), "mblc_settings_get_int")
+      return out
+    }.value
+  }
+
+  /// Writes an int-valued setting (persists automatically — mirrors the original UI's
+  /// edit-then-save flow). Bool toggles are int32 0/1.
+  func setSettingInt(_ key: MblcSettingsKey, _ value: Int32) async throws {
+    try await Task.detached {
+      try mblcCheck(mblc_settings_set_int(key, value), "mblc_settings_set_int")
+    }.value
+  }
+
+  /// Reads a string-valued setting (DOWNLOAD_DIR / EXPORT_DIR). nil = "not set"
+  /// (MBLC_OK with a NULL out-value, per mblc.h). Core-allocated → MblcString RAII.
+  func getSettingString(_ key: MblcSettingsKey) async throws -> String? {
+    try await Task.detached {
+      var out: UnsafeMutablePointer<CChar>? = nil
+      try mblcCheck(mblc_settings_get_string(key, &out), "mblc_settings_get_string")
+      return MblcString(taking: out).value
+    }.value
+  }
+
+  /// Writes a string-valued setting (the value is BORROWED for the call duration).
+  func setSettingString(_ key: MblcSettingsKey, _ value: String) async throws {
+    try await Task.detached {
+      try value.withCString {
+        try mblcCheck(mblc_settings_set_string(key, $0), "mblc_settings_set_string")
+      }
+    }.value
+  }
+
+  /// Explicit settings save (usually unnecessary — set_* persist automatically).
+  func saveSettings() async throws {
+    try await Task.detached {
+      try mblcCheck(mblc_settings_save(), "mblc_settings_save")
+    }.value
+  }
+
+  // MARK: - Login
+
+  /// Login step 1 (mirrors the original NewProfileForm): build the authorization URL —
+  /// open it in a browser (NSWorkspace), then paste the landed URL into completeLogin.
+  /// withPreAmazonUsername is only valid for de/uk/us (else INVALID_ARG via last_error).
+  /// MUST precede completeLogin (PKCE state lives in the client). Core-allocated URL →
+  /// MblcString RAII.
+  func beginLogin(region: Int32, withPreAmazonUsername: Bool) async throws -> String {
+    try await Task.detached {
+      let owned = MblcString(taking: mblc_login_begin(region, withPreAmazonUsername ? 1 : 0))
+      guard let url = owned.value else {
+        throw MblcCallError.nullResult("mblc_login_begin")
+      }
+      return url
+    }.value
+  }
+
+  /// Login step 2: complete device registration from the pasted browser URL (the URL is
+  /// BORROWED). BLOCKING (live HTTP device registration, up to 120 s) → runs detached;
+  /// never on the main actor. MBLC_OK includes the core's deregistrationFailed outcome
+  /// (informational success — the original UI treats it the same way).
+  func completeLogin(pastedUrl: String) async throws {
+    try await Task.detached(priority: .utility) {
+      try pastedUrl.withCString {
+        try mblcCheck(mblc_login_complete($0), "mblc_login_complete")
+      }
+    }.value
+  }
+
+  // MARK: - Profiles
+
+  /// Lists registered profiles. BLOCKING (local config read) → detached. The descriptor
+  /// array + every string inside it are core-allocated and released WHOLESALE by
+  /// mblc_profile_list_free (deferred) — item strings are COPIED to Swift values first;
+  /// wrapping them in MblcString would double-free.
+  func profiles() async throws -> [MblcProfile] {
+    try await Task.detached {
+      var list = MblcProfileList() // zero-initialized caller-memory struct
+      try mblcCheck(mblc_profiles_list(&list), "mblc_profiles_list")
+      defer { mblc_profile_list_free(&list) } // frees array + every string; zeroes the struct
+      guard let items = list.items else { return [] }
+      return (0..<Int(list.count)).map { index in
+        let item = items[index]
+        return MblcProfile(
+          id: item.id,
+          region: item.region,
+          accountName: item.accountName.map { String(cString: $0) },
+          deviceName: item.deviceName.map { String(cString: $0) },
+          isCurrent: item.current != 0)
+      }
+    }.value
+  }
+
+  /// Selects a profile by (configId, region) identity (mirrors ManageProfilesForm).
+  /// BLOCKING → detached. Returns the NEW profile handle; previous handles go stale
+  /// (mblc.h). Note: a non-OK mblc_last_error alongside MBLC_OK means the selection
+  /// succeeded but persisting it failed — informational, not an error (mblc.h).
+  @discardableResult
+  func selectProfile(configId: Int32, region: Int32) async throws -> Int32 {
+    let handle = try await Task.detached {
+      var outHandle: Int32 = 0
+      try mblcCheck(mblc_profile_select(configId, region, &outHandle), "mblc_profile_select")
+      return outHandle
+    }.value
+    currentProfileHandle = handle
+    return handle
+  }
+
+  /// Removes a profile by (configId, region) identity (mirrors ManageProfilesForm).
+  /// BLOCKING → detached. On success the core clears the current profile — any selected
+  /// handle goes stale and the persisted selection is cleared (original MainForm flow).
+  func removeProfile(configId: Int32, region: Int32) async throws {
+    try await Task.detached {
+      try mblcCheck(mblc_profile_remove(configId, region), "mblc_profile_remove")
+    }.value
+    currentProfileHandle = 0
+  }
+
+  // MARK: - Library
+
+  /// Starts a background library sync (GetLibraryAsync + cover images — the original
+  /// BookLibForm resync flow); returns the op handle. Completion: an
+  /// MBLC_EVENT_OPERATION_COMPLETED event (via recentEvents) or waitForOperation polling.
+  /// Cancellation is BEST-EFFORT (mblc.h — the core's GetLibraryAsync has no cancellation
+  /// seam). Handle contract: positive handle on success, negative MblcStatus on failure.
+  func startLibrarySync(profileHandle: Int32, resync: Bool) async throws -> Int32 {
+    try await Task.detached {
+      let status = mblc_library_sync(profileHandle, resync ? 1 : 0)
+      if status > 0 { return status }
+      throw MblcCallError(operation: "mblc_library_sync", status: status,
+                          detail: mblcLastErrorDetail())
+    }.value
+  }
+
+  /// Number of books in the already-synced library (synchronous in the core).
+  func booksCount(profileHandle: Int32) async throws -> Int32 {
+    try await Task.detached {
+      var count: Int32 = 0
+      try mblcCheck(mblc_books_count(profileHandle, &count), "mblc_books_count")
+      return count
+    }.value
+  }
+
+  /// Fetches one book row by index. The MblcBookDesc STRUCT is caller memory, but its four
+  /// string fields are core-allocated STANDALONE strings (mblc.h: "free each of its four
+  /// string fields with mblc_string_free") → each is wrapped in MblcString (RAII) and
+  /// copied; they are NOT list items, so no list-free applies.
+  func book(at index: Int32, profileHandle: Int32) async throws -> MblcBook {
+    try await Task.detached {
+      var desc = MblcBookDesc() // zero-initialized caller-memory struct
+      try mblcCheck(mblc_book_at(profileHandle, index, &desc), "mblc_book_at")
+      let asin = MblcString(taking: desc.asin)
+      let title = MblcString(taking: desc.title)
+      let author = MblcString(taking: desc.author)
+      let narrator = MblcString(taking: desc.narrator)
+      return MblcBook(
+        dbId: desc.dbId,
+        conversionId: desc.conversionId,
+        asin: asin.value,
+        title: title.value,
+        author: author.value,
+        narrator: narrator.value,
+        state: desc.state,
+        sizeBytes: desc.sizeBytes,
+        runtimeSeconds: desc.runtimeSeconds,
+        partNumber: desc.partNumber,
+        isComponent: desc.isComponent != 0,
+        deleted: desc.deleted)
+    }.value
+  }
+
+  /// Fetches a book's component (multipart part) rows. Whole array released by
+  /// mblc_book_list_free (deferred); item strings COPIED first (never MblcString-wrapped —
+  /// that would double-free against the list-free).
+  func bookComponents(bookIndex: Int32, profileHandle: Int32) async throws -> [MblcBook] {
+    try await Task.detached {
+      var list = MblcBookList() // zero-initialized caller-memory struct
+      try mblcCheck(mblc_book_components(profileHandle, bookIndex, &list), "mblc_book_components")
+      defer { mblc_book_list_free(&list) }
+      guard let items = list.items else { return [] }
+      return (0..<Int(list.count)).map { index in
+        let item = items[index]
+        return MblcBook(
+          dbId: item.dbId,
+          conversionId: item.conversionId,
+          asin: item.asin.map { String(cString: $0) },
+          title: item.title.map { String(cString: $0) },
+          author: item.author.map { String(cString: $0) },
+          narrator: item.narrator.map { String(cString: $0) },
+          state: item.state,
+          sizeBytes: item.sizeBytes,
+          runtimeSeconds: item.runtimeSeconds,
+          partNumber: item.partNumber,
+          isComponent: item.isComponent != 0,
+          deleted: item.deleted)
+      }
+    }.value
+  }
+
+  // MARK: - Convert operations
+
+  /// Starts a download/decrypt/convert operation for the given ASINs (the original
+  /// MainForm convert flow; exports to AAX only when the EXPORT_TO_AAX setting is
+  /// enabled); returns the op handle. quality: 0 = Normal, 1 = High (reduced choices).
+  /// The ASINs are BORROWED for the call duration (the core never retains them) — passed
+  /// as strdup'd C strings in a temporary pointer array; libc allocation is safe HERE
+  /// because the never-free() rule applies to CORE-allocated pointers only.
+  func startConvert(profileHandle: Int32, asins: [String], quality: Int32,
+                    multiPart: Bool, keepEncrypted: Bool) async throws -> Int32 {
+    guard !asins.isEmpty else {
+      throw MblcCallError(operation: "mblc_convert_start",
+                          status: MBLC_ERR_INVALID_ARG.rawValue,
+                          detail: "no ASINs given")
+    }
+    return try await Task.detached {
+      let cAsins = asins.map { strdup($0)! } // borrowed strings; freed below
+      defer { cAsins.forEach { free($0) } }
+      return try cAsins.withUnsafeBufferPointer { buf -> Int32 in
+        let ptrs = UnsafeMutablePointer<UnsafePointer<CChar>?>.allocate(capacity: cAsins.count)
+        defer { ptrs.deallocate() }
+        for (i, cAsin) in buf.enumerated() { ptrs[i] = UnsafePointer(cAsin) }
+        let status = mblc_convert_start(profileHandle, ptrs, Int32(cAsins.count),
+                                        quality, multiPart ? 1 : 0, keepEncrypted ? 1 : 0)
+        if status > 0 { return status }
+        throw MblcCallError(operation: "mblc_convert_start", status: status,
+                            detail: mblcLastErrorDetail())
+      }
+    }.value
+  }
+
+  /// Cancels a running operation (convert ops honour it via the job's cancellation token;
+  /// library syncs are best-effort). Cancelling a terminal op is a no-op MBLC_OK.
+  func cancelConvert(opHandle: Int32) async throws {
+    try await Task.detached {
+      try mblcCheck(mblc_convert_cancel(opHandle), "mblc_convert_cancel")
+    }.value
+  }
+
+  /// Polls an op's status: returns MBLC_RUNNING (-1000) while live, or the terminal
+  /// status (MBLC_OK / MBLC_ERR_CANCELLED / MBLC_ERR_*). Unknown/stale handle (retention
+  /// expired — 256 ops) = MBLC_ERR_NOT_FOUND.
+  func operationStatus(_ opHandle: Int32) async throws -> Int32 {
+    try await Task.detached {
+      var status: Int32 = 0
+      try mblcCheck(mblc_op_status(opHandle, &status), "mblc_op_status")
+      return status
+    }.value
+  }
+
+  /// Waits (by polling mblc_op_status) until the op reaches a terminal state; returns the
+  /// terminal status. Callback-driven alternative: watch recentEvents for an
+  /// operationCompleted snapshot with the matching opHandle.
+  func waitForOperation(_ opHandle: Int32,
+                        pollIntervalNanoseconds: UInt64 = 150_000_000) async throws -> Int32 {
+    while true {
+      let status = try await operationStatus(opHandle)
+      if status != MBLC_RUNNING.rawValue { return status }
+      try await Task.sleep(nanoseconds: pollIntervalNanoseconds)
+    }
+  }
+
+  // MARK: - Smoke test (Task 13)
+
+  /// The app data directory (plan Q3 as corrected in Task 3):
+  /// ~/Library/Application Support/audiamus/MacBookLibConnect
+  static var dataDirectory: String {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Library/Application Support/audiamus/MacBookLibConnect",
+                              isDirectory: true)
+      .path
+  }
+
+  /// The Task 13 interop smoke test: initialize the core with the app data dir (log level
+  /// 1), then fetch the version string. Returns (and publishes) a display string for the
+  /// UI. Exercises mblc_init + mblc_version + the string-ownership path end to end.
+  func runSmokeTest() async -> String {
+    do {
+      try FileManager.default.createDirectory(atPath: Self.dataDirectory,
+                                              withIntermediateDirectories: true)
+      try await initialize(dataDir: Self.dataDirectory, logLevel: 1)
+      let version = try await version()
+      coreVersion = version
+      smokeResult = "OK — core \(version) initialized (dataDir: \(Self.dataDirectory))"
+    } catch {
+      smokeResult = "FAILED — \(error)"
+    }
+    return smokeResult ?? "FAILED — unknown"
+  }
+}
