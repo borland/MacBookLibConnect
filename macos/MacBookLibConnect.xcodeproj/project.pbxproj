@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		03CA55057545A25DC0E3EB8E /* ConvertView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A2C511B56BC60FBA1921DA /* ConvertView.swift */; };
+		20E7664835ED0DB75260EDA9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DAD43018E418F1791D457D63 /* Assets.xcassets */; };
 		3EF55D389CEB0FF7B7520B21 /* FormSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C03E3C16038CAD53C6989FA /* FormSupport.swift */; };
 		468DC973E81E271F7B462D8C /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383D71701FACF3E523BD583B /* ContentView.swift */; };
 		4C1E17FA16853F732CA3A8A3 /* MacBookLibConnectApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 258FF7C23464430FBC9CB823 /* MacBookLibConnectApp.swift */; };
@@ -29,6 +30,7 @@
 		B2A2C511B56BC60FBA1921DA /* ConvertView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvertView.swift; sourceTree = "<group>"; };
 		BDBE038DA71298A93942C0AB /* MacBookLibConnect.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacBookLibConnect.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		CFF6D554F8FF6A9EBA5FE6AA /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		DAD43018E418F1791D457D63 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -51,6 +53,7 @@
 		C35A91D0EA7C4C9DE168C529 /* MacBookLibConnect */ = {
 			isa = PBXGroup;
 			children = (
+				DAD43018E418F1791D457D63 /* Assets.xcassets */,
 				383D71701FACF3E523BD583B /* ContentView.swift */,
 				192AC78D5004938B869108A8 /* ConversionStateIcon.swift */,
 				B2A2C511B56BC60FBA1921DA /* ConvertView.swift */,
@@ -73,6 +76,7 @@
 			buildPhases = (
 				514AF5CC9F4E4C458FEC5B91 /* Build + Embed MBLC core dylibs */,
 				3A0D58C493BDD985883DAAEE /* Sources */,
+				D0F520F407EE6839887A764D /* Resources */,
 			);
 			buildRules = (
 			);
@@ -114,6 +118,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		D0F520F407EE6839887A764D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				20E7664835ED0DB75260EDA9 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
 		514AF5CC9F4E4C458FEC5B91 /* Build + Embed MBLC core dylibs */ = {

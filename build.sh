@@ -61,7 +61,7 @@ echo "    xcodebuild: $(xcodebuild -version | head -1)"
 # src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish/.
 # (Explicit here rather than relying on the Xcode embed phase's stale-check.)
 echo ""
-echo "==> Step 1/3: publishing the .NET Native-AOT core library (this can take a few minutes)"
+echo "==> Step 1/4: publishing the .NET Native-AOT core library (this can take a few minutes)"
 "$PUBLISH_SCRIPT"
 
 # --- Step 2: build the SwiftUI app ------------------------------------------------------
@@ -69,7 +69,7 @@ echo "==> Step 1/3: publishing the .NET Native-AOT core library (this can take a
 # dylibs into the .app, adds the @loader_path rpath, and ad-hoc-signs them.
 # Built unsigned (CODE_SIGNING_ALLOWED=NO) for local use.
 echo ""
-echo "==> Step 2/3: building the SwiftUI app with xcodebuild"
+echo "==> Step 2/4: building the SwiftUI app with xcodebuild"
 xcodebuild \
   -project "$XCODE_PROJ" \
   -scheme MacBookLibConnect \
@@ -83,9 +83,20 @@ if [[ ! -d "$BUILT_APP" ]]; then
   exit 1
 fi
 
-# --- Step 3: put the finished app at a stable, easy-to-find path ------------------------
+# --- Step 3: ad-hoc sign the whole bundle -----------------------------------------------
+# xcodebuild runs with CODE_SIGNING_ALLOWED=NO, so the bundle itself is never sealed (only
+# the linker's ad-hoc signature on the executable + embed-core.sh's on the dylibs), and
+# `codesign --verify` fails. Sign the bundle ad-hoc ("-") so it verifies cleanly; on another
+# Mac a quarantined copy then gets the normal "Open Anyway" Gatekeeper flow rather than
+# "app is damaged". This is NOT Developer ID signing / notarization.
 echo ""
-echo "==> Step 3/3: copying the app to a stable location"
+echo "==> Step 3/4: ad-hoc signing the app bundle"
+codesign --force --deep --sign - "$BUILT_APP"
+codesign --verify --deep --strict "$BUILT_APP"
+
+# --- Step 4: put the finished app at a stable, easy-to-find path ------------------------
+echo ""
+echo "==> Step 4/4: copying the app to a stable location"
 rm -rf "$STABLE_APP"
 ditto "$BUILT_APP" "$STABLE_APP"
 
