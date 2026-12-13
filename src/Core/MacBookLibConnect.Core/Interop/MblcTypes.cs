@@ -67,11 +67,12 @@ namespace MacBookLibConnect.Interop {
     STATE_CHANGED = 0,
     /// <summary>
     /// Progress during a convert operation. progressTotal = batch item count,
-    /// progressDone = items started so far, progressPermille = the CURRENT item's step
-    /// progress 0..1000, reset each time a new item starts (mirrors the original GUI's
-    /// per-item download bar, which reset on IncItem). The core's ProgressMessage carries
-    /// only DELTAS and no item identity, so the facade accumulates these counters;
-    /// per-item identity is not available across the boundary.
+    /// progressDone = items started so far, progressPermille = BATCH work progress 0..1000 —
+    /// all step types (download, decrypt, convert-copy) summed against the estimated total
+    /// work (items × 3000 steps, capped). The core's ProgressMessage carries only DELTAS
+    /// with no item identity, and decrypt/convert run in background tasks overlapping later
+    /// items, so a per-item figure cannot be tracked across the boundary; the facade
+    /// accumulates (see MblcProgressReporter for the full rationale).
     /// </summary>
     PROGRESS = 1,
     /// <summary>

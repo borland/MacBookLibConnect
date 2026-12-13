@@ -123,14 +123,32 @@ namespace MacBookLibConnect.Interop {
 
   /// <summary>
   /// IProgress&lt;ProgressMessage&gt; that accumulates the core's delta-only progress records
-  /// into aggregate counters and fires PROGRESS events (see MblcEvent docs — the core's
-  /// ProgressMessage carries deltas and no item identity; the original GUI likewise showed a
-  /// single aggregate progress display). Thread-safe: Report is called from multiple
-  /// conversion worker threads. A record with ItemCount starts a new batch (counters reset).
-  /// Step increments (per-cent and per-mille) are summed into one 0..1000 permille counter.
-  /// FireEvent runs under _lockable to keep event ORDER consistent with counter updates; the
-  /// lock order (_lockable -> EventLock) is one-way — no code path takes EventLock then
-  /// _lockable, so there is no cycle (FireEvent itself never touches reporter state).
+  /// into BATCH-AGGREGATE counters and fires PROGRESS events (see MblcEvent docs — the core's
+  /// ProgressMessage carries deltas and no item identity; the original GUI showed three bars —
+  /// an aggregate convert bar, a per-item download bar and a decrypt bar — while the facade
+  /// has a single permille field, so it reports the aggregate, extended to count every step
+  /// type: download + convert-copy per-mille steps and decrypt per-cent steps (×10)).
+  ///
+  /// Why aggregate rather than per-item (round-5 fix, 2026-12-13): DownloadDecryptJob runs
+  /// decrypt (line 141) and conversion (line 215) as BACKGROUND tasks — while item N+1
+  /// downloads, item N decrypts. "Current item" progress therefore cannot be tracked from
+  /// identity-free deltas: the previous item's decrypt per-cent events (up to 1000 permille
+  /// on their own) and convert-copy per-mille events pin any per-item accumulator at its cap
+  /// almost immediately after each IncItem reset (observed in the field: the bar sat at 100%
+  /// for the whole batch after the first item). The aggregate is monotonic and moves whenever
+  /// any work is in flight; per-item position stays visible via progressDone/progressTotal.
+  ///
+  /// Estimated total work = items × 3000 steps (download ≤1000 per-mille + decrypt ≤100
+  /// per-cent ×10 + convert copies ≤1000 per-mille per item — single-part books; multi-part
+  /// component copies can exceed it and the cap engages, as the original's N×1000 aggregate
+  /// cap did). Items that need no work (files already present) contribute nothing, so the bar
+  /// can finish below 100% — the operation-completion event is the authoritative end signal.
+  ///
+  /// Thread-safe: Report is called from multiple conversion worker threads. A record with
+  /// ItemCount starts a new batch (counters reset). FireEvent runs under _lockable to keep
+  /// event ORDER consistent with counter updates; the lock order (_lockable -> EventLock) is
+  /// one-way — no code path takes EventLock then _lockable, so there is no cycle (FireEvent
+  /// itself never touches reporter state).
   /// </summary>
   internal sealed class MblcProgressReporter : IProgress<ProgressMessage> {
     private readonly object _lockable = new ();
@@ -152,24 +170,24 @@ namespace MacBookLibConnect.Interop {
           _done = 0;
           _permille = 0;
         }
-        if (value.IncItem is int incItem) {
+        // IncItem = an item STARTED (the job reports it before each item's download). It
+        // advances _done only — no per-item permille reset: see the class doc (background
+        // decrypt/convert of earlier items make per-item attribution impossible).
+        if (value.IncItem is int incItem)
           _done += incItem;
-          // Per-item reset: progressPermille tracks the CURRENT item's steps (download +
-          // decrypt), mirroring the original GUI's per-item download bar (ProgressProcessor2
-          // reset its bar on IncItem). Without this a multi-item batch saturated the single
-          // accumulator at 1000 after the first item's download and the bar never moved again.
-          _permille = 0;
-        }
         if (value.IncStepsPerCent is int cent)
-          _permille += cent * 10;
+          _permille += cent * 10;   // decrypt step (per-cent → permille)
         if (value.IncStepsPerMille is int mille)
-          _permille += mille;
-        if (_permille > 1000)
-          _permille = 1000;
+          _permille += mille;       // download / convert-copy step
+        int max = _total > 0 ? _total * 3000 : 0;
+        if (_permille > max)
+          _permille = max;
+        // Normalize the batch aggregate onto the wire's 0..1000 permille field.
+        int shown = max > 0 ? (int)((long)_permille * 1000 / max) : 0;
 
         MblcState.FireEvent (
           MblcEventKind.PROGRESS, MblcStatus.MBLC_OK, _opHandle, _profileHandle,
-          0, -1, _total, _done, _permille, null);
+          0, -1, _total, _done, shown, null);
       }
     }
   }

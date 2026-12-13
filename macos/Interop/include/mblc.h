@@ -100,10 +100,14 @@ typedef enum MblcEventKind {
                                       * message = the ASIN (free with mblc_string_free) */
   MBLC_EVENT_PROGRESS           = 1, /* convert progress: progressTotal = batch item count,
                                       * progressDone = items started so far,
-                                      * progressPermille = CURRENT item's step progress
-                                      * 0..1000, reset when the next item starts (the core's
-                                      * ProgressMessage carries only deltas — the facade
-                                      * accumulates)                                       */
+                                      * progressPermille = BATCH work progress 0..1000 — all
+                                      * step types (download, decrypt, convert-copy) summed
+                                      * against the estimated total work (items × 3000 steps,
+                                      * capped). The core's ProgressMessage carries only
+                                      * deltas with no item identity, and decrypt/convert run
+                                      * in background tasks overlapping later items, so a
+                                      * per-item figure cannot be tracked across the boundary
+                                      * (the facade accumulates — see MblcProgressReporter)  */
   MBLC_EVENT_LOG                = 2, /* formatted log line (level filter applied);
                                       * message = the line (free with mblc_string_free)  */
   MBLC_EVENT_OPERATION_COMPLETED = 3 /* op reached terminal state: opHandle = the op,
@@ -148,7 +152,7 @@ typedef struct MblcEvent {
   int32_t state;            /* EConversionState ordinal (STATE_CHANGED); -1 otherwise */
   int32_t progressTotal;    /* PROGRESS: batch item count; 0 otherwise */
   int32_t progressDone;     /* PROGRESS: cumulative completed items; 0 otherwise */
-  int32_t progressPermille; /* PROGRESS: cumulative step progress 0..1000; 0 otherwise */
+  int32_t progressPermille; /* PROGRESS: batch work progress 0..1000; 0 otherwise */
   char*   message;          /* core-allocated UTF-8 or NULL (mblc_string_free) */
 } MblcEvent;
 
@@ -279,6 +283,15 @@ int32_t mblc_books_count  (int32_t profileHandle, int32_t* outCount);
 int32_t mblc_book_at      (int32_t profileHandle, int32_t index, MblcBookDesc* outBook);
 int32_t mblc_book_components (int32_t profileHandle, int32_t bookIndex, MblcBookList* outList);
 void    mblc_book_list_free   (MblcBookList* list);
+
+/* Library-state maintenance (needs a valid profile handle). mblc_state_rescan re-derives
+ * every conversion's download state from the files actually present on disk: states that
+ * claim local files which are gone are demoted (decrypted-file claims -> local_locked or
+ * remote; a stuck transient `downloading` is re-derived), so deleting files behind the
+ * app's back no longer leaves the library claiming downloads. States claiming no local
+ * file (remote, license_denied, ...) are untouched. Returns the number of conversions
+ * reset via outResets. Synchronous (one pass over the conversions table + File.Exists). */
+int32_t mblc_state_rescan (int32_t profileHandle, int32_t* outResets);
 
 /* Convert (needs a valid profile handle). mblc_convert_start: STARTS a background
  * download/decrypt/convert operation for the given ASINs (the original MainForm convert

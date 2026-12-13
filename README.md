@@ -92,13 +92,13 @@ for progress / state / log / completion, and core-allocated UTF-8 strings releas
 `mblc_string_free`. The two "start" functions (`mblc_library_sync`, `mblc_convert_start`) return a
 positive operation handle immediately and run on core worker threads.
 
-The 24 exports: `mblc_init`, `mblc_version`, `mblc_last_error`, `mblc_string_free`,
+The 25 exports: `mblc_init`, `mblc_version`, `mblc_last_error`, `mblc_string_free`,
 `mblc_set_event_callback`, `mblc_settings_get_int`, `mblc_settings_set_int`,
 `mblc_settings_get_string`, `mblc_settings_set_string`, `mblc_settings_save`, `mblc_login_begin`,
 `mblc_login_complete`, `mblc_profiles_list`, `mblc_profile_list_free`, `mblc_profile_select`,
 `mblc_profile_remove`, `mblc_library_sync`, `mblc_books_count`, `mblc_book_at`,
-`mblc_book_components`, `mblc_book_list_free`, `mblc_convert_start`, `mblc_convert_cancel`,
-`mblc_op_status`.
+`mblc_book_components`, `mblc_book_list_free`, `mblc_state_rescan`, `mblc_convert_start`,
+`mblc_convert_cancel`, `mblc_op_status`.
 
 ### (c) Swift interop headers — `macos/Interop/`
 
@@ -183,7 +183,7 @@ nm -gU src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish/lib
 dotnet test src/MacBookLibConnect.sln
 ```
 
-Runs the xUnit fidelity suite (**111 tests**).
+Runs the xUnit fidelity suite (**117 tests**).
 
 ### App
 
@@ -274,6 +274,17 @@ verbatim, pinned by tests, and are *not* bugs to repair.
     `OperatingSystem.IsWindows()`. Call sites are kept for fidelity; bodies are unchanged on
     Windows. (These `OperatingSystem.IsWindows()` guards are intentional cross-platform code, not
     Windows-only leftovers.)
+11. **macOS cold-start hardening around config decryption (round-4 bugfix, 2026-12-13).** The
+    config-encryption token embeds `IOPlatformUUID` read via an `ioreg` subprocess; the first spawn
+    in a cold-started, `open`-launched app could fail, silently degrading the token to
+    UserName-only so `decrypt()` failed (the original's silent catch) and the failed read was
+    cached — launch auto-select then reported "could not read registered profiles". Fixes:
+    `PlatformInfo.RunAndCapture` retries (3 attempts, `/usr/sbin` absolute-path fallback, empty
+    output counts as failure); `Authorize.readConfigurationAsync` serializes config reads with a
+    `SemaphoreSlim` (`Configuration` is assigned *before* its read completes, so a concurrent
+    caller could observe the half-initialized instance and get null) and re-attempts the encrypted
+    read once after a failed decrypt; `Profile.decrypt` logs the previously swallowed exception at
+    error level. Successful-read behavior is unchanged.
 
 ### B. Dropped features (user decisions during the port)
 
@@ -327,13 +338,19 @@ facade is per-item / handle-based and exposes less than the original's in-memory
 2. **Library columns are a subset of the original grid.** No purchase date / series / genre / adult
    / publisher summary on `MblcBookDesc`; date-based `InitialSorting` orders fall back to title
    order (no purchase dates on the descriptor).
-3. **Aggregate convert progress replaces the 3 stage bars.** The original showed three progress bars
-   (download / decrypt / convert); the facade exposes only aggregate counters, so the Convert screen
-   shows one aggregate `ProgressView` (permille/1000) + unit counts + per-ASIN live state icons.
-4. **First-profile auto-select replaces persisted-selection restore.** The facade does not expose
-   the persisted `DownloadSettings.Profile` and `mblc_init` does not auto-select, so `bootstrap()`
-   auto-selects the **first** registered profile; explicit selection on the Profiles screen persists
-   the choice.
+3. **Batch-aggregate convert progress replaces the 3 stage bars.** The original showed three
+   progress bars (download / decrypt / convert); the facade exposes a single permille field, and the
+   core's progress records are identity-free deltas with decrypt/convert running as BACKGROUND
+   tasks that overlap later items — so a per-item figure cannot be tracked across the boundary
+   (round-5 field bug: a per-item accumulator pinned at 100% after the first item, because the
+   previous item's decrypt events refilled it). The Convert screen shows one batch-aggregate
+   `ProgressView` (download + decrypt + convert steps normalized to 0..1000 against the estimated
+   total work — items × 3000 steps) + items-started counts + per-ASIN live state icons.
+4. **Launch auto-select (last-used profile) replaces persisted-selection restore.** The facade does
+   not expose the persisted `DownloadSettings.Profile` and `mblc_init` does not auto-select, so
+   `bootstrap()` auto-selects the **last-used** profile (remembered in UserDefaults as
+   (configId, region); the first run falls back to the first registered profile). Explicit
+   selection on the Profiles screen persists the choice and highlights the current row.
 5. **Explicit "Complete" button replaces text-change auto-submit** in the login flow.
 6. **`MsgBox` dialogs → inline banners** (info green / warning orange / error red) +
    `confirmationDialog` for the Yes/No confirmations.
@@ -349,13 +366,20 @@ facade is per-item / handle-based and exposes less than the original's in-memory
 10. **`EConversionState` → SF Symbols mapping** derived from the original's icon bitmaps + enum
     comments + pixel-decoded PNG colors; tooltips use the original `.resx` strings where defined and
     enum member names otherwise (a blank label would be useless).
+11. **"Reset file state" (Library screen) — a macOS-port addition with no original counterpart.**
+    The original wrote `Conversions.State` only from the convert flow, so files deleted on disk
+    behind the app's back left the library claiming downloads (the same staleness this port had
+    until round 5). `mblc_state_rescan` re-derives every conversion's state from the files actually
+    present (claims of missing decrypted files demote to `local_locked` / `remote`; a stuck
+    transient `downloading` re-derives; states claiming no files are untouched), behind a
+    confirmation dialog. (Round 5, user request 2026-12-13.)
 
 ### E. Build / verification notes
 
 1. **Benign linker noise is expected.** The AOT publish emits runtime-pack linker noise
    ("skipping debug map object with duplicate name and timestamp", clang ModuleCache `.pcm` "No
    such file"). The bar is **0 `IL2xxx` / `IL3xxx` warnings** — the benign noise is excluded.
-2. **Gate-integrity export check.** `nm -gU <dylib> | grep -c mblc` → expect **24** (use the
+2. **Gate-integrity export check.** `nm -gU <dylib> | grep -c mblc` → expect **25** (use the
    substring `mblc`, **not** a `^_mblc_` anchor — `nm` prefixes each line with an address, and
    Mach-O C symbols carry a leading underscore). A **~1 MB** dylib means a stripped-baseline
    regression (the `[UnmanagedCallersOnly]` roots did not survive); the healthy dylib is **~11 MB**.
@@ -377,19 +401,19 @@ concurrently):
 # 1. Core + tests build — expect: 0 Warning(s) 0 Error(s)
 dotnet build src/MacBookLibConnect.sln
 
-# 2. Fidelity tests — expect: Passed!  Failed: 0,  Passed: 111
+# 2. Fidelity tests — expect: Passed!  Failed: 0,  Passed: 117
 dotnet test src/MacBookLibConnect.sln
 
 # 3. Native-AOT publish — expect: exit 0, 0 IL2xxx/IL3xxx warnings,
-#    ~11 MB dylib, 24 mblc_* exports
+#    ~11 MB dylib, 25 mblc_* exports
 src/Core/publish-macos.sh
-nm -gU src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish/libMacBookLibConnect.Core.dylib | grep -c mblc   # 24
+nm -gU src/Core/MacBookLibConnect.Core/bin/Release/net11.0/osx-arm64/publish/libMacBookLibConnect.Core.dylib | grep -c mblc   # 25
 
 # 4. SwiftUI app — expect: BUILD SUCCEEDED
 xcodebuild -project macos/MacBookLibConnect.xcodeproj -scheme MacBookLibConnect build
 ```
 
-**Status: the port is complete.** Core builds 0-warning / 0-error, **111 fidelity tests pass**, the
-Native-AOT publish is clean (**24 `mblc_*` exports**, ~11 MB dylib — a non-vacuous AOT gate), and
+**Status: the port is complete.** Core builds 0-warning / 0-error, **117 fidelity tests pass**, the
+Native-AOT publish is clean (**25 `mblc_*` exports**, ~11 MB dylib — a non-vacuous AOT gate), and
 the SwiftUI app builds with all four feature screens. The only outstanding step is a real-world run
 against live Audible services (which requires credentials and was out of scope for the port).

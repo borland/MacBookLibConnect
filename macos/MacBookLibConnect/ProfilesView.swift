@@ -317,6 +317,12 @@ struct ProfilesView: View {
       if let id = selectedProfileID, !profiles.contains(where: { $0.id == id }) {
         selectedProfileID = nil
       }
+      // Reflect the core's current profile (e.g. the launch auto-select) in the list: highlight
+      // its row and show its Account/Device labels. Never clobbers a manual selection — only
+      // fills the highlight when nothing is selected.
+      if selectedProfileID == nil, let current = profiles.first(where: { $0.isCurrent }) {
+        selectedProfileID = current.id
+      }
       errorMessage = nil
     } catch {
       errorMessage = "Could not load profiles — \(error)"

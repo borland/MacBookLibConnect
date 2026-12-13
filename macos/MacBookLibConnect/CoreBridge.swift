@@ -620,6 +620,19 @@ final class CoreBridge: ObservableObject {
     }.value
   }
 
+  /// Re-derives each conversion's download state from the files on disk (mblc_state_rescan):
+  /// conversions whose state claims files that were deleted behind the app's back are demoted
+  /// (local_locked / remote), so the library stops claiming downloads that no longer exist.
+  /// Returns the number of conversions reset. Synchronous in the core (one DB pass +
+  /// File.Exists checks) — no op handle, no progress events.
+  func rescanFileStates(profileHandle: Int32) async throws -> Int32 {
+    try await Task.detached {
+      var resets: Int32 = 0
+      try mblcCheck(mblc_state_rescan(profileHandle, &resets), "mblc_state_rescan")
+      return resets
+    }.value
+  }
+
   /// Fetches one book row by index. The MblcBookDesc STRUCT is caller memory, but its four
   /// string fields are core-allocated STANDALONE strings (mblc.h: "free each of its four
   /// string fields with mblc_string_free") → each is wrapped in MblcString (RAII) and

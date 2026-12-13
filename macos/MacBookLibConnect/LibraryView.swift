@@ -95,6 +95,8 @@ struct LibraryView: View {
   @State private var loadNote: String?
   @State private var errorMessage: String?
   @State private var resyncPrompt = false
+  @State private var rescanPrompt = false
+  @State private var rescanning = false
   @State private var coverImage: NSImage?
 
   // Settings snapshot (resetDataSource inputs; refreshed on appear / profile change /
@@ -160,6 +162,16 @@ struct LibraryView: View {
           + "[ No ] : Only add new books since last purchase\n"
           + "[ Cancel ] : Do nothing") // MsgFullResyncOrElse
     }
+    .confirmationDialog("Reset file state", isPresented: $rescanPrompt) {
+      // Round-5 addition (no original counterpart): reconcile the library's download states
+      // with the files actually on disk — deleting files behind the app's back otherwise
+      // leaves the grid claiming downloads that no longer exist.
+      Button("Reset states", role: .destructive) { Task { @MainActor in await resetFileState() } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Checks the download files on disk for every book. Books whose files were deleted "
+        + "are marked as not downloaded again — the next convert re-downloads them.")
+    }
   }
 
   // MARK: - Grid (BookLibDGVControl mirror)
@@ -175,8 +187,10 @@ struct LibraryView: View {
             .foregroundStyle(.secondary)
         }
         Spacer()
+        Button("Reset file state") { rescanPrompt = true }
+          .disabled(syncing || rescanning || bridge.currentProfileHandle == 0)
         Button("Resync") { resyncPrompt = true }
-          .disabled(syncing || bridge.currentProfileHandle == 0)
+          .disabled(syncing || rescanning || bridge.currentProfileHandle == 0)
         if syncing {
           ProgressView().controlSize(.small)
           Text(statusMessage ?? "Syncing ...")
@@ -395,6 +409,28 @@ struct LibraryView: View {
       loadNote = "No library loaded yet (\(MblcCallError.describeStatus(error.status)))."
     } catch {
       errorMessage = "Could not load library — \(error)"
+    }
+  }
+
+  // Round-5 addition (no original counterpart): reconcile download states with the files on
+  // disk (mblc_state_rescan), then reload so the grid reflects the reset. loadNote is set
+  // AFTER reload() because a successful reload clears it.
+  private func resetFileState() async {
+    guard bridge.currentProfileHandle != 0 else {
+      errorMessage = "No profile selected — open the Profiles screen first."
+      return
+    }
+    rescanning = true
+    defer { rescanning = false }
+    do {
+      let resets = try await bridge.rescanFileStates(profileHandle: bridge.currentProfileHandle)
+      await reload()
+      loadNote = resets > 0
+        ? "Reset \(resets) conversion state\(resets == 1 ? "" : "s") to match the files on disk."
+        : "All download states match the files on disk — nothing to reset."
+      errorMessage = nil
+    } catch {
+      errorMessage = "File-state reset failed — \(error)"
     }
   }
 

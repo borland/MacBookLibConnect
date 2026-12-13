@@ -266,9 +266,10 @@ struct ConvertView: View {
           ProgressView(value: min(Double(progressPermille), 1000) / 1000.0) {
             // convertItemCount is captured at Run time (bridge) — NOT selectedRowIDs.count, which
             // is view-local selection lost on tab switches (would read "0 items" mid-run).
-            // progressPermille is the CURRENT item's progress (the core resets it when the next
-            // item starts), so the bar refills per item instead of pinning at 100%.
-            Text("Converting \(bridge.convertItemCount) item(s) — \(progressPermille / 10).% of current item")
+            // progressPermille is BATCH work progress (download + decrypt + convert steps summed
+            // against the estimated total) — monotonic, moves while any item is in flight.
+            // Per-item position is the "items started" line below.
+            Text("Converting \(bridge.convertItemCount) item(s) — \(progressPermille / 10).% of total work")
           }
           Text("op handle \(activeOpHandle): \(progressDone)/\(progressTotal) items started")
             .font(.caption)

@@ -91,6 +91,7 @@ namespace MacBookLibConnect.Interop {
           Logging.Level = logLevel;
 
           string dbDir = MblcMarshal.StrFromUtf8 (dataDir); // borrowed; null = core default
+          MblcState.DbDir = dbDir; // retained for mblc_state_rescan (same DB the client uses)
 
           MblcState.Settings = SettingsManager.GetUserSettings<MblcUserSettings> ();
 
@@ -679,6 +680,35 @@ namespace MacBookLibConnect.Interop {
       }
       list->count = 0;
       list->items = null;
+    }
+
+    /// <summary>
+    /// Library-state maintenance (mblc.h doc): re-derives every conversion's download state
+    /// from the files present on disk and demotes conversions whose claimed files are gone
+    /// (MblcStateRescan). Returns the number of conversions reset via outResets. Synchronous —
+    /// one pass over the conversions table + File.Exists checks (fast; no op handle). Needs a
+    /// valid profile handle like the other library exports (the DB is global, but this keeps
+    /// init/handle validation consistent and the UI only offers the action with a selection).
+    /// </summary>
+    [UnmanagedCallersOnly (CallConvs = [typeof (CallConvCdecl)], EntryPoint = "mblc_state_rescan")]
+    internal static int mblc_state_rescan (int profileHandle, int* outResets) {
+      if (!MblcState.EnsureInit ())
+        return (int)MblcStatus.MBLC_ERR_NOT_INITIALIZED;
+      MblcMarshal.ClearError ();
+      if (outResets is null)
+        return (int)MblcStatus.MBLC_ERR_INVALID_ARG;
+
+      (_, IAudibleApi api) = MblcState.ResolveProfile (profileHandle);
+      if (api is null)
+        return NoProfileError ();
+
+      try {
+        *outResets = MblcStateRescan.Run (MblcState.DbDir);
+        return (int)MblcStatus.MBLC_OK;
+      } catch (Exception exc) {
+        MblcMarshal.SetError ($"state_rescan failed: {exc.Message}");
+        return (int)MblcMarshal.ClassifyError (exc);
+      }
     }
 
     private static int NoProfileError () {

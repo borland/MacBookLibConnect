@@ -47,6 +47,13 @@ namespace MacBookLibConnect.Interop {
     internal static MblcUserSettings Settings;
     internal static AudibleClient Client;
 
+    /// <summary>
+    /// The dbDir passed to mblc_init (null = the core's default location) — retained so
+    /// synchronous maintenance exports (mblc_state_rescan) can open the same BookDatabase
+    /// the client uses. Set once in mblc_init under Sync.
+    /// </summary>
+    internal static string DbDir;
+
     #endregion locks + init state
 
     #region profile handles
