@@ -88,7 +88,8 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 8) {
         Toggle("Auto connect", isOn: bindingInt(MBLC_SETTING_AUTO_REFRESH, $autoRefresh))
           .help("AUTO_REFRESH — connect automatically at startup (original MainForm label)")
-        Toggle("Auto update book lib", isOn: bindingInt(MBLC_SETTING_AUTO_UPDATE_LIBRARY, $autoUpdateLibrary))
+        // Hidden: auto-update book lib is not implemented yet.
+        // Toggle("Auto update book lib", isOn: bindingInt(MBLC_SETTING_AUTO_UPDATE_LIBRARY, $autoUpdateLibrary))
         Toggle("Auto open download", isOn: bindingInt(MBLC_SETTING_AUTO_OPEN_DOWNLOAD_DIALOG, $autoOpenDownload))
         Toggle("Multi-part download", isOn: bindingInt(MBLC_SETTING_MULTI_PART_DOWNLOAD, $multiPart))
         Toggle("Adult products", isOn: bindingInt(MBLC_SETTING_INCLUDE_ADULT_PRODUCTS, $adult))
