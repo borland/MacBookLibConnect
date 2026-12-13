@@ -1,42 +1,66 @@
 // Helper for the macOS SystemMgmt reimplementation (plan.md Task 4 / Q2). No original
-// counterpart: the original SystemMgmt.core queried WMI directly via System.Management;
-// macOS has no managed WMI client, so the hardware identifiers are read by running the
-// standard system tools — `ioreg` (IOPlatformExpertDevice properties) and `diskutil`
-// (boot-volume UUID) — and parsing their output.
-// Route choice rationale (documented per plan.md Task 4): Process + text parsing is pure
-// BCL and Native-AOT-safe — no hand-written P/Invoke signatures into IOKit/
-// CoreFoundation to get wrong, no reflection. The IOKit P/Invoke alternative would avoid
-// spawning a process, but these getters are called rarely (the config-encryption token is
-// built at startup / on configuration change), so the simpler AOT-safer route wins.
+// counterpart: the original SystemMgmt.core queried WMI directly via System.Management.
+//
+// Platform UUID: read IN-PROCESS via libc gethostuuid(2) — the same value `ioreg` reports as
+// IOPlatformUUID (verified identical on this machine, uppercase canonical form), so tokens and
+// existing encrypted Configuration.json files are unaffected.
+//
+// macOS port fix (2026-12-14): this used to spawn `ioreg` and parse its output. Under a
+// debugger (Xcode Run / lldb → debugserver parent) the .NET runtime never observes the child's
+// exit — the ioreg child stays a <defunct> zombie and Process.WaitForExit() blocks forever.
+// That call sits inside Authorize.readConfigurationAsync while it holds the config-read lock,
+// so mblc_profiles_list / mblc_profile_select hung indefinitely: the Profiles screen stayed
+// empty and no profile ever got selected. No subprocess → no hang, and no cold-start flakiness.
+//
+// Boot-volume UUID (GetDiskId — test-only, not on the token path) still uses `diskutil`, now
+// with a bounded wait so it can never hang.
+//
 // Like the original WMI getters, every method here swallows failures and returns null —
 // the public HardwareId/MotherboardInfo getters turn that into string.Empty, which the
 // caller's "weak token" logic (AudibleClient.getConfigurationToken) relies on.
 
 using System;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 
 namespace core.audiamus.sysmgmt {
   /// <summary>Internal macOS platform-identifier queries shared by HardwareId and MotherboardInfo.</summary>
   internal static class PlatformInfo {
-    // The IOPlatformExpertDevice dump is stable for the life of the machine, so it is
-    // cached once a run succeeds. A failed run yields null and is NOT cached, so a
-    // transient failure doesn't poison later calls (RunAndCapture retries internally
-    // before giving up — see its macOS-port-deviation note).
-    private static string? _expertDeviceDump;
+    private const int SUBPROCESS_TIMEOUT_MS = 5000;
+
+    private static string? _platformUuid;
+
+    [StructLayout (LayoutKind.Sequential)]
+    private struct Timespec {
+      public nint tv_sec;
+      public nint tv_nsec;
+    }
+
+    // int gethostuuid(uuid_t id, const struct timespec *wait);  — libSystem
+    [DllImport ("libc", EntryPoint = "gethostuuid")]
+    private static extern unsafe int gethostuuid (byte* id, Timespec* wait);
 
     /// <summary>
-    /// Returns the quoted string value of <paramref name="key"/> from
-    /// `ioreg -rd1 -c IOPlatformExpertDevice`, or null when unavailable.
+    /// The machine's platform UUID (identical to ioreg's IOPlatformUUID, uppercase
+    /// 8-4-4-4-12 form), or null when unavailable. Cached after the first success.
     /// </summary>
-    internal static string? GetExpertProperty (string key) {
+    internal static unsafe string? GetPlatformUuid () {
+      if (_platformUuid is not null)
+        return _platformUuid;
       try {
-        string? dump = _expertDeviceDump ??= RunAndCapture ("ioreg", "-rd1", "-c", "IOPlatformExpertDevice");
-        if (dump is null)
+        byte* id = stackalloc byte[16];
+        var wait = new Timespec { tv_sec = 5, tv_nsec = 0 };
+        if (gethostuuid (id, &wait) != 0)
           return null;
-        Match m = Regex.Match (dump, "\"" + Regex.Escape (key) + "\"\\s*=\\s*\"([^\"]+)\"");
-        return m.Success ? m.Groups[1].Value : null;
+        var sb = new StringBuilder (36);
+        for (int i = 0; i < 16; i++) {
+          if (i is 4 or 6 or 8 or 10)
+            sb.Append ('-');
+          sb.Append (id[i].ToString ("X2"));
+        }
+        return _platformUuid = sb.ToString ();
       } catch (Exception) {
         return null;
       }
@@ -49,7 +73,7 @@ namespace core.audiamus.sysmgmt {
     /// </summary>
     internal static string? GetBootVolumeUuid () {
       try {
-        string? output = RunAndCapture ("diskutil", "info", "-plist", "/");
+        string? output = RunAndCapture ("/usr/sbin/diskutil", "info", "-plist", "/");
         if (output is null)
           return null;
         Match m = Regex.Match (output, "<key>VolumeUUID</key>\\s*<string>([^<]+)</string>");
@@ -60,48 +84,15 @@ namespace core.audiamus.sysmgmt {
     }
 
     /// <summary>
-    /// Runs <paramref name="fileName"/> with <paramref name="args"/>, retrying transient
-    /// failures, and returns its standard output — or null when every attempt fails.
+    /// Runs <paramref name="fileName"/> and returns its stdout on exit code 0, else null.
+    /// The wait is BOUNDED (see file header: under a debugger the exit may never be observed).
     /// Never throws.
-    ///
-    /// macOS port deviation (2026-12-13): the original single-attempt spawn could fail on a
-    /// cold-started, open-launched GUI app (the first Process.Start racing runtime/PATH
-    /// warm-up); the resulting null turned both hardware-id getters into empty strings, so
-    /// the config-encryption token was UserName-only and the decrypt silently failed — the
-    /// bootstrap "could not read registered profiles" failure. Each attempt now tries the
-    /// bare name (PATH-resolved; both tools live in /usr/sbin, which every macOS launch
-    /// context has) and then the absolute /usr/sbin path, up to three attempts with a short
-    /// backoff, and empty output counts as failure (ioreg/diskutil always emit output for
-    /// these queries). Callers run on background threads (MblcMarshal.RunSync), so the
-    /// bounded sleep cannot stall the UI.
     /// </summary>
     private static string? RunAndCapture (string fileName, params string[] args) {
-      string[] candidates = { fileName, "/usr/sbin/" + fileName };
-      for (int attempt = 0; attempt < 3; attempt++) {
-        foreach (string candidate in candidates) {
-          string? stdout = TryRunOnce (candidate, args);
-          if (!string.IsNullOrWhiteSpace (stdout))
-            return stdout;
-        }
-        if (attempt < 2)
-          Thread.Sleep (200);
-      }
-      return null;
-    }
-
-    /// <summary>
-    /// One spawn attempt: <paramref name="fileName"/> is resolved via PATH (UseShellExecute=
-    /// false) or used directly when absolute; returns stdout on exit code 0, else null.
-    /// stderr is redirected so tool error text doesn't leak into the host console (it is
-    /// discarded — these tools emit at most a short message). Never throws.
-    /// </summary>
-    private static string? TryRunOnce (string fileName, params string[] args) {
       try {
         var startInfo = new ProcessStartInfo (fileName) {
           RedirectStandardOutput = true,
           RedirectStandardError = true,
-          // Required for output redirection; UseShellExecute=false resolves the
-          // file name via PATH (or uses an absolute path directly).
           UseShellExecute = false,
           CreateNoWindow = true,
         };
@@ -111,9 +102,15 @@ namespace core.audiamus.sysmgmt {
         using Process? process = Process.Start (startInfo);
         if (process is null)
           return null;
-        string stdout = process.StandardOutput.ReadToEnd ();
-        process.WaitForExit ();
-        return process.ExitCode == 0 ? stdout : null;
+        var stdoutTask = process.StandardOutput.ReadToEndAsync ();
+        _ = process.StandardError.ReadToEndAsync ();
+        if (!stdoutTask.Wait (SUBPROCESS_TIMEOUT_MS))
+          return null;
+        // Output is complete once stdout hits EOF; the exit code is best-effort.
+        if (process.WaitForExit (SUBPROCESS_TIMEOUT_MS) && process.ExitCode != 0)
+          return null;
+        string stdout = stdoutTask.Result;
+        return string.IsNullOrWhiteSpace (stdout) ? null : stdout;
       } catch (Exception) {
         return null;
       }

@@ -30,7 +30,7 @@ namespace core.audiamus.sysmgmt {
     static public string SerialNumber {
       get {
         try {
-          return PlatformInfo.GetExpertProperty ("IOPlatformUUID") ?? string.Empty;
+          return PlatformInfo.GetPlatformUuid () ?? string.Empty;
         } catch (Exception) {
           return string.Empty;
         }

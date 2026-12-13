@@ -127,6 +127,12 @@ namespace core.audiamus.connect {
 
       await readConfigurationAsync ();
 
+      // Never replace an existing-but-undecryptable config (see Configuration.IsUnreadable).
+      if (Configuration.IsUnreadable) {
+        Log (1, this, () => "configuration present but unreadable — not adding profile (would overwrite existing profiles)");
+        return (false, null);
+      }
+
       IProfile prevProfile = Configuration.AddOrReplace (profile);
 
       await WriteConfigurationAsync ();
@@ -178,6 +184,10 @@ namespace core.audiamus.connect {
 
       if (Configuration is null)
         return;
+      if (Configuration.IsUnreadable) {
+        Log (1, this, () => "configuration present but unreadable — write skipped to preserve existing profiles");
+        return;
+      }
       var result = GetTokenFunc?.Invoke ();
 
       bool existed = Configuration.Existed;
@@ -333,10 +343,9 @@ namespace core.audiamus.connect {
 
         // macOS port deviation (2026-12-13): a failed decrypt leaves Profiles null while the
         // file exists and Secure is still set (Profile.decrypt swallows the exception, as the
-        // original did). The common cause is a weak hardware token — the ioreg subprocess
-        // failing on a cold-started app's first calls — leaving UserName-only, which cannot
-        // match. Re-attempt the encrypted read once now that PlatformInfo retries the
-        // subprocess internally. A persistent failure (config encrypted on another machine)
+        // original did). The historical cause was a weak hardware token from a failed ioreg subprocess (now
+        // read in-process via gethostuuid — see PlatformInfo.cs). Re-attempt the encrypted
+        // read once as a belt-and-braces measure. A persistent failure (config encrypted on another machine)
         // stays failed, as in the original.
         if (Configuration.Existed && Configuration.Profiles is null && Configuration.IsEncrypted) {
           Log (1, this, () => "config decrypt failed — retrying the encrypted read once");

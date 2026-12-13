@@ -269,6 +269,11 @@ namespace core.audiamus.connect {
     public bool Existed { get; private set; }
     public bool IsEncrypted { get; private set; }
 
+    // macOS port safeguard (2026-12-14): the file holds an encrypted blob we could not decrypt
+    // (wrong/weak token). Writing now would replace it with an EMPTY profile list — permanent
+    // loss of every registered profile — so Authorize refuses to write in this state.
+    public bool IsUnreadable => IsEncrypted && _profiles is null;
+
     public IProfile AddOrReplace (Profile profile) {
       if (_profiles is null)
         _profiles = new List<Profile> ();

@@ -7,7 +7,7 @@
 // token is machine-bound either way — Q2 notes configs encrypted on Windows can
 // never be decrypted here.) GetDiskId() returns the boot volume's UUID, the macOS
 // counterpart of the Windows VolumeSerialNumber. The values are read by running
-// `ioreg`/`diskutil` and parsing their output — see PlatformInfo.cs for the
+// gethostuuid(2) (in-process) and `diskutil` — see PlatformInfo.cs for the
 // route rationale (pure BCL, Native-AOT-safe).
 // The static API surface consumed by AudibleClient.getConfigurationToken
 // (src/Connect.lib.core/AudibleClient.cs:230-254) is unchanged, and — like the
@@ -25,7 +25,7 @@ namespace core.audiamus.sysmgmt {
     /// <summary>The machine's IOPlatformUUID (36-char UUID string), or empty if unavailable.</summary>
     public static string GetCpuId () {
       try {
-        return PlatformInfo.GetExpertProperty ("IOPlatformUUID") ?? string.Empty;
+        return PlatformInfo.GetPlatformUuid () ?? string.Empty;
       } catch (Exception) {
         return string.Empty;
       }
