@@ -15,13 +15,15 @@
 using System;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace core.audiamus.sysmgmt {
   /// <summary>Internal macOS platform-identifier queries shared by HardwareId and MotherboardInfo.</summary>
   internal static class PlatformInfo {
     // The IOPlatformExpertDevice dump is stable for the life of the machine, so it is
-    // cached and the process is spawned at most once per app run. A failed run yields
-    // null and is NOT cached, so a transient failure doesn't poison later calls.
+    // cached once a run succeeds. A failed run yields null and is NOT cached, so a
+    // transient failure doesn't poison later calls (RunAndCapture retries internally
+    // before giving up — see its macOS-port-deviation note).
     private static string? _expertDeviceDump;
 
     /// <summary>
@@ -58,19 +60,48 @@ namespace core.audiamus.sysmgmt {
     }
 
     /// <summary>
-    /// Runs <paramref name="fileName"/> with <paramref name="args"/> (resolved via
-    /// PATH — both tools live in /usr/sbin, which every macOS launch context has)
-    /// and returns its standard output when it exits 0, else null. Never throws.
+    /// Runs <paramref name="fileName"/> with <paramref name="args"/>, retrying transient
+    /// failures, and returns its standard output — or null when every attempt fails.
+    /// Never throws.
+    ///
+    /// macOS port deviation (2026-12-13): the original single-attempt spawn could fail on a
+    /// cold-started, open-launched GUI app (the first Process.Start racing runtime/PATH
+    /// warm-up); the resulting null turned both hardware-id getters into empty strings, so
+    /// the config-encryption token was UserName-only and the decrypt silently failed — the
+    /// bootstrap "could not read registered profiles" failure. Each attempt now tries the
+    /// bare name (PATH-resolved; both tools live in /usr/sbin, which every macOS launch
+    /// context has) and then the absolute /usr/sbin path, up to three attempts with a short
+    /// backoff, and empty output counts as failure (ioreg/diskutil always emit output for
+    /// these queries). Callers run on background threads (MblcMarshal.RunSync), so the
+    /// bounded sleep cannot stall the UI.
     /// </summary>
     private static string? RunAndCapture (string fileName, params string[] args) {
+      string[] candidates = { fileName, "/usr/sbin/" + fileName };
+      for (int attempt = 0; attempt < 3; attempt++) {
+        foreach (string candidate in candidates) {
+          string? stdout = TryRunOnce (candidate, args);
+          if (!string.IsNullOrWhiteSpace (stdout))
+            return stdout;
+        }
+        if (attempt < 2)
+          Thread.Sleep (200);
+      }
+      return null;
+    }
+
+    /// <summary>
+    /// One spawn attempt: <paramref name="fileName"/> is resolved via PATH (UseShellExecute=
+    /// false) or used directly when absolute; returns stdout on exit code 0, else null.
+    /// stderr is redirected so tool error text doesn't leak into the host console (it is
+    /// discarded — these tools emit at most a short message). Never throws.
+    /// </summary>
+    private static string? TryRunOnce (string fileName, params string[] args) {
       try {
         var startInfo = new ProcessStartInfo (fileName) {
           RedirectStandardOutput = true,
-          // stderr is redirected so tool error text doesn't leak into the host
-          // console; it is discarded (these tools emit at most a short message).
           RedirectStandardError = true,
           // Required for output redirection; UseShellExecute=false resolves the
-          // file name via PATH.
+          // file name via PATH (or uses an absolute path directly).
           UseShellExecute = false,
           CreateNoWindow = true,
         };

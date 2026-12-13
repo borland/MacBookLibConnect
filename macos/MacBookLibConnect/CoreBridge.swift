@@ -565,7 +565,7 @@ final class CoreBridge: ObservableObject {
         suffix = "; \(profiles.count) profile\(profiles.count == 1 ? "" : "s") registered"
       }
     } catch {
-      suffix = "; profile list unavailable (\(MblcCallError.describeStatus((error as? MblcCallError)?.status ?? -1)))"
+      suffix = "; profile list unavailable — \(error)"
     }
     startupStatus = "core \(version) initialized\(suffix)"
   }
@@ -881,7 +881,12 @@ final class CoreBridge: ObservableObject {
             : "; profile handle \(currentProfileHandle) active"
         }
       } catch {
-        line += "; profile list unavailable (\(MblcCallError.describeStatus((error as? MblcCallError)?.status ?? -1)))"
+        // Surface WHICH call failed (profiles_list vs profile_select) + the core's
+        // mblc_last_error detail. The bare status code can't distinguish "config unreadable"
+        // (OPERATION from a null profile list) from "select threw X" — an unclassified
+        // exception (e.g. a token-refresh failure, or a null Profile NRE) also classifies to
+        // MBLC_ERR_OPERATION, and the two need different fixes.
+        line += "; profile auto-select failed — \(error)"
       }
       startupStatus = line
 

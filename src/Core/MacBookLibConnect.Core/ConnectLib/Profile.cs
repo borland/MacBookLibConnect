@@ -380,7 +380,13 @@ namespace core.audiamus.connect {
         var profiles = JsonSerializer.Deserialize (json, ConnectProfileBlobJsonContext.Default.ListProfile);
         configuration.Profiles = profiles;
         configuration.Secure = null;
-      } catch (Exception) { }
+      } catch (Exception exc) {
+        // macOS port deviation (2026-12-13): the original swallowed this silently; log it at
+        // error level so a wrong/weak hardware token (e.g. ioreg unavailable at cold start)
+        // is diagnosable from the app log. Behavior is unchanged — Profiles stays null and
+        // Authorize.readConfigurationAsync's retry handles the transient case.
+        Logging.Log (1, typeof (Configuration), $"config decrypt failed: {exc.GetType ().Name}: {exc.Message}");
+      }
     }
   }
 }

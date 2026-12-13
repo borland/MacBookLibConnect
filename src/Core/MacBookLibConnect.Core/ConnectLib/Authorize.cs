@@ -34,6 +34,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using core.audiamus.aux;
 using core.audiamus.aux.ex;
@@ -69,6 +70,14 @@ namespace core.audiamus.connect {
     //private Uri BaseUri => HttpClientAmazon?.BaseAddress;
 
     private Configuration Configuration { get; set; }
+
+    // macOS port deviation (2026-12-13): serializes configuration reads. Configuration is
+    // assigned BEFORE its read completes, so a concurrent GetRegisteredProfilesAsync caller
+    // could observe the half-initialized instance and get a null profile list (the bootstrap
+    // "could not read registered profiles" failure raced the Profiles view's load).
+    // readConfigurationAsync now holds this lock across the whole read, so late callers wait
+    // for the in-flight read instead of seeing a half-populated Configuration.
+    private readonly SemaphoreSlim configReadLock = new (1, 1);
 
     private ConfigTokenDelegate GetTokenFunc { get; }
 
@@ -304,24 +313,42 @@ namespace core.audiamus.connect {
     }
 
     public async Task<IEnumerable<IProfile>> GetRegisteredProfilesAsync () {
-      if (Configuration is null)
-        await readConfigurationAsync ();
+      // Always route through readConfigurationAsync (lock + null-guard inside) so a concurrent
+      // caller waits for an in-flight read instead of observing a half-initialized instance.
+      await readConfigurationAsync ();
       return Configuration.GetSorted ();
     }
 
     private async Task readConfigurationAsync () {
-      using var _ = new LogGuard (3, this);
+      await configReadLock.WaitAsync ();
+      try {
+        using var _ = new LogGuard (3, this);
 
-      if (Configuration is not null)
-        return;
-      Configuration = new Configuration ();
-      await readConfigAsync (false);
-      if (Configuration.IsEncrypted)
-        await readConfigAsync (true);
+        if (Configuration is not null)
+          return;
+        Configuration = new Configuration ();
+        await readConfigAsync (false);
+        if (Configuration.IsEncrypted)
+          await readConfigAsync (true);
 
-      async Task readConfigAsync (bool enforce) {
-        var cfgToken = GetTokenFunc?.Invoke (enforce);
-        await Configuration.ReadAsync (cfgToken?.Token);
+        // macOS port deviation (2026-12-13): a failed decrypt leaves Profiles null while the
+        // file exists and Secure is still set (Profile.decrypt swallows the exception, as the
+        // original did). The common cause is a weak hardware token — the ioreg subprocess
+        // failing on a cold-started app's first calls — leaving UserName-only, which cannot
+        // match. Re-attempt the encrypted read once now that PlatformInfo retries the
+        // subprocess internally. A persistent failure (config encrypted on another machine)
+        // stays failed, as in the original.
+        if (Configuration.Existed && Configuration.Profiles is null && Configuration.IsEncrypted) {
+          Log (1, this, () => "config decrypt failed — retrying the encrypted read once");
+          await readConfigAsync (true);
+        }
+
+        async Task readConfigAsync (bool enforce) {
+          var cfgToken = GetTokenFunc?.Invoke (enforce);
+          await Configuration.ReadAsync (cfgToken?.Token);
+        }
+      } finally {
+        configReadLock.Release ();
       }
     }
 
