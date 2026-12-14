@@ -1,7 +1,8 @@
 # MacBookLibConnect
 
-This is a macOS port of **[Book Lib Connect](https://github.com/audiamus/BookLibConnect)** - a standalone
-Audible audiobook downloader / decrypter written in C# as a WinForms desktop app for Windows only.
+**[Book Lib Connect](https://github.com/audiamus/BookLibConnect)**. BookLibConnect is a standalone Audible audiobook downloader / decrypter written in C# as a WinForms desktop app for Windows only.
+
+This is a macOS port of it, so macOS users can download audio books without needing a separate Windows PC or Virtual Machine.
 
 ![Screenshot of Convert page](./Convert-Screenshot.png)
 
